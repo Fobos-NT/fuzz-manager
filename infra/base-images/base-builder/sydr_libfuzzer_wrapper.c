@@ -18,7 +18,8 @@
 #include <stdint.h>
 
 extern int LLVMFuzzerTestOneInput(const unsigned char *data, size_t size);
-extern int LLVMFuzzerInitialize(int *argc, char ***argv);
+extern int LLVMFuzzerInitialize(int *argc, char ***argv)
+    __attribute__((weak));
 
 int main(int argc, char** argv)
 {
