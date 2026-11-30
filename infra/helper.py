@@ -34,7 +34,7 @@ import sys
 
 import constants
 import templates
-# import pipeline_scheduler
+import pipeline_scheduler
 
 # Nexus repository name to work with
 REPOSITORY_NAME = "fuzzing_test"
@@ -373,8 +373,8 @@ def main():  # pylint: disable=too-many-branches,too-many-return-statements
     result = coverage(args)
   elif args.command == 'casr':
     result = casr(args)
-  # elif args.command == 'pipeline_scheduler':
-  #   result = run_pipeline_scheduler(args)
+  elif args.command == 'pipeline_scheduler':
+    result = run_pipeline_scheduler(args)
   elif args.command == 'introspector':
     result = introspector(args)
   elif args.command == 'reproduce':
@@ -606,10 +606,12 @@ def get_parser():  # pylint: disable=too-many-statements,too-many-locals
   casr_parser.add_argument('--dojo-engagement', help='engagement on DefectDojo to push artifacts. Default is target name')
   casr_parser.add_argument('project', help='name of the project or path')
 
-  # pipeline_scheduler_parser = subparsers.add_parser('pipeline_scheduler', help='prioritize projects in a gitlab group for fuzzing')
-  # pipeline_scheduler_parser.add_argument('--gitlab_url', required=True, help="url of a gitlab instance")
-  # pipeline_scheduler_parser.add_argument('--group_id', required=True, type=int, help="gitlab group id with fuzzing projects")
-  # pipeline_scheduler_parser.add_argument('--private_token', help="gitlab glpat private token for the group. Or set GITLAB_FUZZ_TOKEN environment variable")
+  pipeline_scheduler_parser = subparsers.add_parser('pipeline_scheduler', help='prioritize projects in a gitlab group for fuzzing')
+  pipeline_scheduler_parser.add_argument('--gitlab_url', required=True, help="url of a gitlab instance")
+  pipeline_scheduler_parser.add_argument('--group_id', required=True, type=int, help="gitlab group id with fuzzing projects")
+  pipeline_scheduler_parser.add_argument('--private_token', help="gitlab glpat private token for the group. Or set GITLAB_FUZZ_TOKEN environment variable")
+  pipeline_scheduler_parser.add_argument('--dd_private_token', help="DefectDojo private token for the group. Or set DD_TOKEN environment variable")
+  pipeline_scheduler_parser.add_argument('--dd_url', help="url of a DefectDojo instance")
 
   introspector_parser = subparsers.add_parser(
       'introspector',
@@ -1737,21 +1739,28 @@ def casr(args):  # pylint: disable=too-many-branches
 
   return result
 
-# def run_pipeline_scheduler(args):
-#   """function to get all projects for a group with a ready pipeline"""
-#   private_token = args.private_token
+def run_pipeline_scheduler(args):
+  """function to get all projects for a group with a ready pipeline"""
+  private_token = args.private_token
+  dd_private_token = args.dd_private_token
 
-#   if private_token == None:
-#     private_token = os.environ.get('GITLAB_FUZZ_TOKEN', '')
+  if private_token == None:
+    private_token = os.environ.get('GITLAB_FUZZ_TOKEN', '')
 
-#   scheduler = pipeline_scheduler.FuzzingPipelineScheduler(
-#         gitlab_url=args.gitlab_url,
-#         private_token=private_token,
-#         group_id=args.group_id
-#     )
+  if dd_private_token == None:
+    dd_private_token = os.environ.get('DD_TOKEN', '')
+    
 
-#   # Запуск планировщика
-#   scheduler.schedule_pipelines()
+  scheduler = pipeline_scheduler.FuzzingPipelineScheduler(
+        gitlab_url=args.gitlab_url,
+        private_token=private_token,
+        group_id=args.group_id,
+        dd_token=args.dd_private_token,
+        dd_url=args.dd_url
+    )
+
+  # Запуск планировщика
+  scheduler.schedule_pipelines()
 
 def _introspector_prepare_corpus(args):
   """Helper function for introspector runs to generate corpora."""
