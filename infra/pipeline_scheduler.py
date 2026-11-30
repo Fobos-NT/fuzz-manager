@@ -16,7 +16,6 @@ FT_STATS_RE = re.compile(r"#\d+\s+(?P<label>\w+)\b[^\r\n]*?\bft:\s*(?P<ft>\d+)")
 # Любая сработка с одним из этих признаков блокирует весь проект.
 DD_BLOCKING_FIELDS = (
     "active",
-    "risk_accepted",
 )
 
 
@@ -154,6 +153,14 @@ class FuzzingPipelineScheduler:
                     per_page=100,
                     get_all=True,
                 )
+
+                # Проверяем последний пайплайн проекта
+                if pipelines:
+                    latest_pipeline = max(pipelines, key=lambda p: int(p.id))
+
+                    if latest_pipeline.status == "failed":
+                        self.create_failed_pipeline_issue(project, latest_pipeline)
+                        continue
 
                 # Учитываем работающие пайплайны до чтения переменных.
                 for pipeline in pipelines:
@@ -598,7 +605,7 @@ class FuzzingPipelineScheduler:
                 if not is_issue_checked:
                     is_issue_checked = True
                     try:
-                        self.create_issue(project, dd_target_name)
+                        self.create_dd_crash_issue(project, dd_target_name, finding.get("id"))
                     except (gitlab.exceptions.GitlabError, ValueError) as error:
                         print(
                             f"Не удалось создать issue: проект {project.name}, "
@@ -643,8 +650,9 @@ class FuzzingPipelineScheduler:
             return None
 
 
-    def create_issue(self, project, target_name):
+    def create_dd_crash_issue(self, project, target_name, dd_finding_id):
         title = f"[crashes] Cработки цели {target_name}"
+        finding_link = f"- [Finding #{dd_finding_id}]({self.dd_url.rstrip('/')}/finding/{dd_finding_id})"
 
         for issue in project.issues.list(
             search="[crashes]",
@@ -661,11 +669,58 @@ class FuzzingPipelineScheduler:
             None,
         )
 
-        issue = project.issues.create({"title": title, "assignee_id": assignee.id})
+        description = (
+            "Сработки в DefectDojo:\n\n"
+            f"{finding_link}"
+        )
+
+        issue = project.issues.create({"title": title, "description": description, "assignee_id": assignee.id})
 
         print(f"Создан issue #{issue.iid}: проект {project.name}, цель {target_name}")
         return issue.iid
 
+    def create_failed_pipeline_issue(self, project, pipeline):
+        title = "[CI] Последний пайплайн завершился с ошибкой"
+
+        description = (
+            "Последний пайплайн проекта завершился со статусом `failed`.\n\n"
+            f"- Pipeline: [#{pipeline.id}]({pipeline.web_url})\n"
+            f"- Ветка: `{pipeline.ref}`\n"
+            f"- Commit: `{pipeline.sha[:8]}`\n"
+        )
+
+        # Проверяем, существует ли уже открытый Issue
+        for issue in project.issues.list(
+            search="[CI]",
+            state="opened",
+            iterator=True,
+        ):
+            if issue.title == title:
+                # Обновляем ссылку на последний упавший пайплайн
+                issue = project.issues.get(issue.iid)
+                issue.description = description
+                issue.save()
+                return issue.iid
+
+        users = self.gl.users.list(username="L.reviakin", get_all=False)
+        
+        assignee = next(
+            (user for user in users if user.username.lower() == "l.reviakin"),
+            None,
+        )
+
+        issue = project.issues.create({
+            "title": title,
+            "assignee_id": assignee.id,
+            "description": description,
+        })
+
+        print(
+            f"Создан Issue #{issue.iid}: проект {project.name}, "
+            f"пайплайн {pipeline.id}"
+        )
+
+        return issue.iid
 
     def should_skip_project(self, project) -> Optional[int]:
         topics = set(project.topics or [])
@@ -773,7 +828,7 @@ class FuzzingPipelineScheduler:
                 gitlab_project = self.gl.projects.get(project.id)
 
                 variables = [
-                    {"key": "FUZZ_TIME", "value": "10h"},
+                    {"key": "FUZZ_TIME", "value": "36000"},
                 ]
 
                 # Для цели по умолчанию FUZZ_TARGET не передаём.
@@ -835,7 +890,7 @@ class FuzzingPipelineScheduler:
             print(f"{i}) {project.path_with_namespace} — цель: {target_label}, score: {project.priority_score:.4f}")
         print()
 
-        self.run_pipelines(prioritized_projects, self.get_available_runners())
+        # self.run_pipelines(prioritized_projects, self.get_available_runners())
 
 
 if __name__ == "__main__":
