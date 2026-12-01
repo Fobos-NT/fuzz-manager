@@ -890,7 +890,7 @@ class FuzzingPipelineScheduler:
             print(f"{i}) {project.path_with_namespace} — цель: {target_label}, score: {project.priority_score:.4f}")
         print()
 
-        # self.run_pipelines(prioritized_projects, self.get_available_runners())
+        self.run_pipelines(prioritized_projects, self.get_available_runners())
 
 
 if __name__ == "__main__":

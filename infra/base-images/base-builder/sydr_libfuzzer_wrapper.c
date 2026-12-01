@@ -24,7 +24,7 @@ extern int LLVMFuzzerInitialize(int *argc, char ***argv)
 int main(int argc, char** argv)
 {
 
-  if (LLVMFuzzerInitialize)
+  if (LLVMFuzzerInitialize != NULL)
     LLVMFuzzerInitialize(&argc, &argv);
   
   FILE* fd = fopen(argv[1], "rb");
