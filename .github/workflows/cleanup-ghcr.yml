@@ -30,4 +30,3 @@ jobs:
           tag-selection: both
           cut-off: 2w
           keep-n-most-recent: 0
-          dry-run: true

@@ -505,6 +505,7 @@ def get_parser():  # pylint: disable=too-many-statements,too-many-locals
                                     action='store_true',
                                     help='Push build artifacts to NEXUS registry. '
                                     'Uses NEXUS_TOKEN, NEXUS_USER and REPOSITORY_BASE_URL environment variable')
+  build_fuzzers_parser.add_argument('--artifacts_tag', help="add tag to artifacts archive. Usefull to save results for long fuzzing compaign")
 
   check_build_parser = subparsers.add_parser(
       'check_build', help='Checks that fuzzers execute without errors.')
@@ -590,6 +591,7 @@ def get_parser():  # pylint: disable=too-many-statements,too-many-locals
   casr_parser.add_argument('--push_artifacts', help='push casr reports to NEXUS registry.'
                                   ' Uses NEXUS_TOKEN, NEXUS_USER and REPOSITORY_BASE_URL environment variable',
                                   action='store_true')
+  casr_parser.add_argument('--artifacts_tag', help="add tag to artifacts archive. Usefull to save results for long fuzzing compaign")
   casr_parser.add_argument('--no-crashes-download',
                                action='store_true',
                                help='do not download crashes backup from '
@@ -642,6 +644,7 @@ def get_parser():  # pylint: disable=too-many-statements,too-many-locals
   introspector_parser.add_argument('--push_artifacts', help='push introspector report to NEXUS registry.'
                                   ' Uses NEXUS_TOKEN, NEXUS_USER and REPOSITORY_BASE_URL environment variable',
                                   action='store_true')
+  introspector_parser.add_argument('--artifacts_tag', help="add tag to artifacts archive. Usefull to save results for long fuzzing compaign")
 
   download_artifacts_parser = subparsers.add_parser(
       'download_artifacts', help='Download all corpora for a project.')
@@ -1069,7 +1072,8 @@ def build_fuzzers_impl(  # pylint: disable=too-many-arguments,too-many-locals,to
     child_dir='',
     build_project_image=True,
     build_image_name=None,
-    push_build=False):
+    push_build=False,
+    artifacts_tag=None):
   """Builds fuzzers."""
   try:
     source_args = _source_docker_args(project, source_path, mount_path)
@@ -1145,7 +1149,11 @@ def build_fuzzers_impl(  # pylint: disable=too-many-arguments,too-many-locals,to
     return False
 
   if push_build:
-    return push_artifacts(project, project_out, f'{engine}_{sanitizer}_build')
+    artifacts_name = f'{engine}_{sanitizer}_build'
+    if artifacts_tag:
+      artifacts_name = f"{artifacts_name}_{artifacts_tag}"
+
+    return push_artifacts(project, project_out, artifacts_name)
 
   return True
 
@@ -1177,7 +1185,8 @@ def build_fuzzers(args):
                          child_dir=child_dir,
                          build_project_image=args.build_project_image,
                          build_image_name=args.build_image_name,
-                         push_build=args.push)
+                         push_build=args.push,
+                         artifacts_tag=args.artifacts_tag)
       for sanitizer, child_dir in sanitized_binary_directories)
 
 
@@ -1496,7 +1505,11 @@ def coverage(args):  # pylint: disable=too-many-branches
       return False
   
   if args.pull_build:
-    if not pull_build_artifacts(project, "libfuzzer_coverage_build"):
+    artifacts_name = "libfuzzer_coverage_build"
+    if args.artifacts_tag:
+      artifacts_name = f"{artifacts_name}_{args.artifacts_tag}"
+
+    if not pull_build_artifacts(project, artifacts_name):
       return False
 
   if args.engine:
@@ -1564,9 +1577,11 @@ def coverage(args):  # pylint: disable=too-many-branches
   if args.push_artifacts:
     if merge_coverage_reports(project):
         cov_report_dir = os.path.join(args.project.out, "coverage")
+        artifacts_name = "coverage"
         if args.artifacts_tag:
-          push_artifacts(args.project, cov_report_dir, artifacts_name=f"coverage_{args.artifacts_tag}")
-        return push_artifacts(args.project, cov_report_dir, artifacts_name="coverage")
+          artifacts_name = f"{artifacts_name}_{args.artifacts_tag}"
+        
+        return push_artifacts(args.project, cov_report_dir, artifacts_name=artifacts_name)
     else:
         logger.error("Failed to merge coverage report.")
         return False
@@ -1684,7 +1699,12 @@ def _casr_target(args, project, engine, sanitizer, use_sydr, fuzz_target):
       logger.info('No casr report produced for %s, nothing to push.',
                   fuzz_target)
       return True
-    return push_artifacts(project, report_dir, artifacts_name=f"{fuzz_target}_casr")
+
+    artifacts_name = f"{fuzz_target}_casr"
+    if args.artifacts_tag:
+      artifacts_name = f"{artifacts_name}_{args.artifacts_tag}"
+
+    return push_artifacts(project, report_dir, artifacts_name=artifacts_name)
 
   return True
 
@@ -1712,7 +1732,11 @@ def casr(args):  # pylint: disable=too-many-branches
   use_sydr = engine == "sydr-fuzz"
 
   if args.pull_build:
-    if not pull_build_artifacts(project, f"{engine}_{sanitizer}_build"):
+    artifacts_name = f"{engine}_{sanitizer}_build"
+    if args.artifacts_tag:
+      artifacts_name = f"{artifacts_name}_{args.artifacts_tag}"
+
+    if not pull_build_artifacts(project, artifacts_name):
       return False
 
   if args.fuzz_target:
@@ -1864,7 +1888,10 @@ def introspector(args):
       'and navigate to localhost:8008/fuzz_report.html in your browser',
       introspector_dst)
   if (args.push_artifacts):
-    return push_artifacts(args.project, introspector_dst, artifacts_name="introspector")
+    artifacts_name = "introspector"
+    if args.artifacts_tag:
+      artifacts_name = f"{artifacts_name}_{args.artifacts_tag}"
+    return push_artifacts(args.project, introspector_dst, artifacts_name=artifacts_name)
   return True
 
 
@@ -1890,7 +1917,11 @@ def run_fuzzer(args):
   binary_path = project.out
 
   if args.pull_build:
-    if not pull_build_artifacts(project, engine + "_" + args.sanitizer + "_build"):
+    artifacts_name = engine + "_" + args.sanitizer + "_build"
+    if args.artifacts_tag:
+      artifacts_name = f"{artifacts_name}_{args.artifacts_tag}"
+
+    if not pull_build_artifacts(project, artifacts_name):
       return False
 
   artifacts_dir_name = f"{args.fuzzer_name}_out"
@@ -1976,13 +2007,17 @@ def run_fuzzer(args):
     return False
 
   if args.push_artifacts:
-    push_artifacts(project, artifacts_dir_path)
+    artifacts_name = artifacts_dir_name
     if args.artifacts_tag:
-      push_artifacts(project, artifacts_dir_path, f"{artifacts_dir_name}_{args.artifacts_tag}")
+      artifacts_name = f"{artifacts_name}_{args.artifacts_tag}"
+    
+    push_artifacts(project, artifacts_dir_path, artifacts_name)
+
     if engine == "sydr-fuzz":
       for artifact in ("corpus", "crashes"):
         artifact_dir = _get_project_build_subdir(artifacts_dir_path, artifact)
-        push_artifacts(project, artifact_dir, f"{args.fuzzer_name}_{artifact}")
+        artifact_name = "_".join(filter(None, (args.fuzzer_name, artifact, args.artifacts_tag)))
+        push_artifacts(project, artifact_dir, artifact_name)
 
   return True
 
