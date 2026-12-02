@@ -13,7 +13,19 @@ jobs:
         with:
           account: Fobos-NT
           token: ${{ secrets.GHCR_CLEANUP_PAT }}
-          image-names: "base-image base-clang base-builder base-builder-go base-builder-jvm base-builder-python base-builder-rust base-builder-ruby base-builder-swift base-builder-javascript base-runner base-runner-debug"
+          image-names: >-
+            fuzz-manager/base-image
+            fuzz-manager/base-clang
+            fuzz-manager/base-builder
+            fuzz-manager/base-builder-go
+            fuzz-manager/base-builder-jvm
+            fuzz-manager/base-builder-python
+            fuzz-manager/base-builder-rust
+            fuzz-manager/base-builder-ruby
+            fuzz-manager/base-builder-swift
+            fuzz-manager/base-builder-javascript
+            fuzz-manager/base-runner
+            fuzz-manager/base-runner-debug
           image-tags: "!latest !alt-c10f2 !alt-p11 !ubuntu-24-04 !cache-*"
           tag-selection: both
           cut-off: 2w
