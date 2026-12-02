@@ -112,6 +112,9 @@ class FuzzingPipelineScheduler:
                 if project.name in excluded_projects:
                     continue
 
+                if self.should_skip_project(project):
+                    continue
+
                 default_branch = project.default_branch or "main"
                 has_gitlab_ci_file = False
                 last_modified = None
@@ -206,10 +209,6 @@ class FuzzingPipelineScheduler:
                     total_time = self.total_fuzzing_time(target_pipelines)
 
                     coverage_gain = None
-
-                    skip_project = self.should_skip_project(project)
-                    if skip_project == 1:
-                        continue
 
                     defects = self.defects_check(project, target_name, explicit_targets)
 
