@@ -88,7 +88,7 @@ done
 for variant in $BASE_VARIANTS; do
     images=(base-image base-clang base-builder base-builder-go
             base-builder-jvm base-builder-python base-builder-rust
-            base-builder-ruby base-builder-swift base-runner base-runner-debug)
+            base-builder-ruby base-builder-swift base-builder-javascript base-runner base-runner-debug)
     for image in "${images[@]}"; do
         [[ -z "$BASE_IMAGES" || " $BASE_IMAGES " == *" $image "* ]] || continue
         build_base_image "$image" "infra/base-images/${image}" "$variant"
