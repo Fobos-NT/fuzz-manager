@@ -5,9 +5,6 @@ on:
     - cron: "0 3 * * 0"
   workflow_dispatch:
 
-permissions:
-  packages: write
-
 jobs:
   cleanup:
     runs-on: ubuntu-latest
@@ -15,7 +12,7 @@ jobs:
       - uses: snok/container-retention-policy@v3.1.0
         with:
           account: Fobos-NT
-          token: ${{ secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.GHCR_CLEANUP_PAT }}
           image-names: "base-image base-clang base-builder base-builder-go base-builder-jvm base-builder-python base-builder-rust base-builder-ruby base-builder-swift base-builder-javascript base-runner base-runner-debug"
           image-tags: "!latest !alt-c10f2 !alt-p11 !ubuntu-24-04 !cache-*"
           tag-selection: both
