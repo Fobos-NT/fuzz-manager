@@ -671,6 +671,7 @@ def get_parser():  # pylint: disable=too-many-statements,too-many-locals
                                 help='DefectDojo API token (default: DD_TOKEN)')
   reproduce_parser.add_argument('--run-img',
                                 help='runner image, including any required runtime dependencies')
+  reproduce_parser.add_argument('--artifacts_tag', help="add tag to artifacts archive. Usefull to save results for long fuzzing compaign")
   reproduce_parser.add_argument('--pull_build',
                                 help="pull build artifacts from NEXUS repository. "
                                      "Uses NEXUS_TOKEN, NEXUS_USER and REPOSITORY_BASE_URL environment variable",
@@ -1279,8 +1280,12 @@ def _get_artifact_repository_config():
   
   return nexus_user, nexus_token, nexus_url
 
-def _get_artifacts_archive(project, artifacts_name, target_dir=None):
+def _get_artifacts_archive(project, artifacts_name, target_dir=None, artifacts_tag=None):
     """Downloads artifacts from Nexus repository"""
+
+    if artifacts_tag:
+      artifacts_name = f"{artifacts_name}_{artifacts_tag}"
+
     target_out_dir = project.out
     target_archive_name = artifacts_name + ".tar.gz"
     target_archive_path = os.path.join(target_out_dir, target_archive_name)
@@ -1305,7 +1310,7 @@ def _get_artifacts_archive(project, artifacts_name, target_dir=None):
     os.remove(target_archive_path)
     return True
 
-def download_artifacts(args, artifacts_name="corpus"):
+def download_artifacts(args, artifacts_name="corpus", artifacts_tag=None):
   """Downloads most recent artifacts from repository for the given project."""
   if not check_project_exists(args.project):
     return False
@@ -1333,7 +1338,7 @@ def download_artifacts(args, artifacts_name="corpus"):
 
   def _download_for_single_target(fuzz_target):
     try:
-      _get_artifacts_archive(args.project, f"{fuzz_target}_{artifacts_name}", f"{artifacts_name}/{fuzz_target}")
+      _get_artifacts_archive(args.project, f"{fuzz_target}_{artifacts_name}", f"{artifacts_name}/{fuzz_target}", artifacts_tag=artifacts_tag)
       return True
     except Exception as error:  # pylint:disable=broad-except
       logger.error('Corpus download for %s failed: %s.', fuzz_target, str(error))
@@ -1343,9 +1348,9 @@ def download_artifacts(args, artifacts_name="corpus"):
   thread_pool = ThreadPool()
   return all(thread_pool.map(_download_for_single_target, fuzz_targets))
 
-def pull_build_artifacts(project, artifacts_dir):
+def pull_build_artifacts(project, artifacts_dir, artifacts_tag=None):
   try:
-    _get_artifacts_archive(project, artifacts_dir)
+    _get_artifacts_archive(project, artifacts_dir, artifacts_tag=artifacts_tag)
     return True
   except Exception as error:  # pylint:disable=broad-except
     logger.error('Build artifacts download for %s failed: %s.', artifacts_dir, str(error))
@@ -1390,7 +1395,7 @@ def _remove_quiet(path):
     except OSError:
         logger.error('Failed to remove %s', path)
 
-def merge_coverage_reports(project):
+def merge_coverage_reports(project, artifacts_tag):
     """
     Merge coverage reports from report_target/<target_name>/linux/ into a
     global coverage report in coverage/.
@@ -1400,7 +1405,7 @@ def merge_coverage_reports(project):
     os.makedirs(coverage_dir, exist_ok=True)
 
     # 1. Download previous merged report if exists
-    if _get_artifacts_archive(project, "coverage", "out/coverage"):
+    if _get_artifacts_archive(project, "coverage", "out/coverage", artifacts_tag=artifacts_tag):
         logger.info("Previous coverage report downloaded successfully.")
     else:
         logger.info("No previous coverage report found. Creating new one.")
@@ -1505,11 +1510,7 @@ def coverage(args):  # pylint: disable=too-many-branches
       return False
   
   if args.pull_build:
-    artifacts_name = "libfuzzer_coverage_build"
-    if args.artifacts_tag:
-      artifacts_name = f"{artifacts_name}_{args.artifacts_tag}"
-
-    if not pull_build_artifacts(project, artifacts_name):
+    if not pull_build_artifacts(project, "libfuzzer_coverage_build", args.artifacts_tag):
       return False
 
   if args.engine:
@@ -1575,7 +1576,7 @@ def coverage(args):  # pylint: disable=too-many-branches
     return False
   
   if args.push_artifacts:
-    if merge_coverage_reports(project):
+    if merge_coverage_reports(project, args.artifacts_tag):
         cov_report_dir = os.path.join(args.project.out, "coverage")
         artifacts_name = "coverage"
         if args.artifacts_tag:
@@ -1591,8 +1592,7 @@ def coverage(args):  # pylint: disable=too-many-branches
 def _casr_target(args, project, engine, sanitizer, use_sydr, fuzz_target):
   if use_sydr:
     if not args.no_crashes_download:
-      if not _get_artifacts_archive(project, f"{fuzz_target}_out",
-                                    f"out/{fuzz_target}_out"):
+      if not _get_artifacts_archive(project, f"{fuzz_target}_out", f"out/{fuzz_target}_out", artifacts_tag=args.artifacts_tag):
         logger.warning('No fuzzing output downloaded for %s, skipping.',
                        fuzz_target)
         return True
@@ -1607,8 +1607,7 @@ def _casr_target(args, project, engine, sanitizer, use_sydr, fuzz_target):
   else:
     crash_dir = args.crash_dir
     if not crash_dir and not args.no_crashes_download:
-      if not _get_artifacts_archive(project, f"{fuzz_target}_crashes",
-                                    f"crashes/{fuzz_target}"):
+      if not _get_artifacts_archive(project, f"{fuzz_target}_crashes", f"crashes/{fuzz_target}", artifacts_tag=args.artifacts_tag):
         logger.error('No crashes downloaded for %s.', fuzz_target)
         return True
 
@@ -1650,7 +1649,7 @@ def _casr_target(args, project, engine, sanitizer, use_sydr, fuzz_target):
     dojo_engagement = args.dojo_engagement
     if not dojo_engagement:
       dojo_engagement = fuzz_target
-    env.append('DD_ENGAGEMENT=' + dojo_product)
+    env.append('DD_ENGAGEMENT=' + dojo_engagement)
 
   run_args = _env_to_docker_args(env) + _mode_docker_args(project)
 
@@ -1732,11 +1731,7 @@ def casr(args):  # pylint: disable=too-many-branches
   use_sydr = engine == "sydr-fuzz"
 
   if args.pull_build:
-    artifacts_name = f"{engine}_{sanitizer}_build"
-    if args.artifacts_tag:
-      artifacts_name = f"{artifacts_name}_{args.artifacts_tag}"
-
-    if not pull_build_artifacts(project, artifacts_name):
+    if not pull_build_artifacts(project, f"{engine}_{sanitizer}_build", artifacts_tag=args.artifacts_tag):
       return False
 
   if args.fuzz_target:
@@ -1917,11 +1912,7 @@ def run_fuzzer(args):
   binary_path = project.out
 
   if args.pull_build:
-    artifacts_name = engine + "_" + args.sanitizer + "_build"
-    if args.artifacts_tag:
-      artifacts_name = f"{artifacts_name}_{args.artifacts_tag}"
-
-    if not pull_build_artifacts(project, artifacts_name):
+    if not pull_build_artifacts(project, f"{engine}_{args.sanitizer}_build", artifacts_tag=args.artifacts_tag):
       return False
 
   artifacts_dir_name = f"{args.fuzzer_name}_out"
@@ -1931,7 +1922,7 @@ def run_fuzzer(args):
 
   if args.pull_artifacts:
     try:
-      _get_artifacts_archive(project, artifacts_dir_name, artifacts_dir_path)
+      _get_artifacts_archive(project, artifacts_dir_name, artifacts_dir_path, artifacts_tag=args.artifacts_tag)
     except Exception as error:  # pylint:disable=broad-except
       logger.error('Fuzzing artifacts download for %s failed: %s.', artifacts_dir_name, str(error))
       return False
@@ -2107,8 +2098,7 @@ def reproduce(args):
     project = args.project
     engine = project.fuzzing_engine or args.engine or constants.DEFAULT_ENGINE
     sanitizer = args.sanitizer or constants.DEFAULT_SANITIZER
-    if not pull_build_artifacts(project,
-                                engine + '_' + sanitizer + '_build'):
+    if not pull_build_artifacts(project, f"{engine}_{sanitizer}_build", artifacts_tag=args.artifacts_tag):
       return False
 
   return reproduce_impl(
