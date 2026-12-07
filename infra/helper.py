@@ -1310,7 +1310,7 @@ def _get_artifacts_archive(project, artifacts_name, target_dir=None, artifacts_t
     os.remove(target_archive_path)
     return True
 
-def download_artifacts(args, artifacts_name="corpus", artifacts_tag=None):
+def download_artifacts(args, artifacts_name="corpus"):
   """Downloads most recent artifacts from repository for the given project."""
   if not check_project_exists(args.project):
     return False
@@ -1338,6 +1338,7 @@ def download_artifacts(args, artifacts_name="corpus", artifacts_tag=None):
 
   def _download_for_single_target(fuzz_target):
     try:
+      artifacts_tag = getattr(args, "artifacts_tag", None)
       _get_artifacts_archive(args.project, f"{fuzz_target}_{artifacts_name}", f"{artifacts_name}/{fuzz_target}", artifacts_tag=artifacts_tag)
       return True
     except Exception as error:  # pylint:disable=broad-except
