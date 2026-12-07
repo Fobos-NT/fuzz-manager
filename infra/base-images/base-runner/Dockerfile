@@ -116,10 +116,10 @@ COPY install_java.sh /
 RUN /install_java.sh && rm /install_java.sh
 
 # Install JaCoCo for JVM coverage.
-RUN wget https://repo1.maven.org/maven2/org/jacoco/org.jacoco.cli/0.8.7/org.jacoco.cli-0.8.7-nodeps.jar -O /opt/jacoco-cli.jar && \
-    wget https://repo1.maven.org/maven2/org/jacoco/org.jacoco.agent/0.8.7/org.jacoco.agent-0.8.7-runtime.jar -O /opt/jacoco-agent.jar && \
-    echo "37df187b76888101ecd745282e9cd1ad4ea508d6  /opt/jacoco-agent.jar" | shasum --check && \
-    echo "c1814e7bba5fd8786224b09b43c84fd6156db690  /opt/jacoco-cli.jar" | shasum --check
+RUN wget https://repo1.maven.org/maven2/org/jacoco/org.jacoco.cli/0.8.13/org.jacoco.cli-0.8.13-nodeps.jar -O /opt/jacoco-cli.jar && \
+    wget https://repo1.maven.org/maven2/org/jacoco/org.jacoco.agent/0.8.13/org.jacoco.agent-0.8.13-runtime.jar -O /opt/jacoco-agent.jar && \
+    echo "850ba9544f357712728f89fe3e1fd51b265a0192  /opt/jacoco-agent.jar" | shasum --check && \
+    echo "9063bfcd2729fd0b1252793a5c09b9a63c8f724c  /opt/jacoco-cli.jar" | shasum --check
 
 COPY install_javascript.sh /
 RUN /install_javascript.sh && rm /install_javascript.sh
