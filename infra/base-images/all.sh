@@ -94,3 +94,4 @@ for variant in $BASE_VARIANTS; do
         build_base_image "$image" "infra/base-images/${image}" "$variant"
     done
 done
+
