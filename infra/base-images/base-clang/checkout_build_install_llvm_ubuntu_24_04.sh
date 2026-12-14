@@ -97,6 +97,10 @@ clone_with_retries https://github.com/llvm/llvm-project.git $LLVM_SRC
 git -C $LLVM_SRC checkout $OUR_LLVM_REVISION
 echo "Using LLVM revision: $OUR_LLVM_REVISION"
 
+# Backport https://github.com/llvm/llvm-project/commit/af2d76922b54fc347faac9727b0748387fea043f
+# (-stale_corpus_timeout) onto the pinned revision.
+git -C $LLVM_SRC apply /root/llvm-af2d769-stale-corpus-timeout.patch
+
 # Prepare fuzz introspector.
 echo "Installing fuzz introspector"
 FUZZ_INTROSPECTOR_CHECKOUT=341ebbd72bc9116733bcfcfab5adfd7f9b633e07

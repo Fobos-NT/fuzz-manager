@@ -34,11 +34,13 @@ RUN apt-get update && apt-get install -y wget sudo && \
     rm -rf /usr/local/doc/cmake /usr/local/bin/cmake-gui
 
 COPY checkout_build_install_llvm_ubuntu_20_04.sh /root/
+COPY llvm-af2d769-stale-corpus-timeout.patch /root/
 # Keep all steps in the same script to decrease the number of intermediate
 # layes in docker file.
 ARG FULL_LLVM_BUILD
 RUN FULL_LLVM_BUILD=$FULL_LLVM_BUILD /root/checkout_build_install_llvm_ubuntu_20_04.sh
-RUN rm /root/checkout_build_install_llvm_ubuntu_20_04.sh
+RUN rm /root/checkout_build_install_llvm_ubuntu_20_04.sh \
+    /root/llvm-af2d769-stale-corpus-timeout.patch
 
 # Setup the environment.
 ENV CC "clang"

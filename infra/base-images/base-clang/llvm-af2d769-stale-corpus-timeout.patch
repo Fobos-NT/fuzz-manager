@@ -1,0 +1,272 @@
+diff --git a/compiler-rt/lib/fuzzer/FuzzerDriver.cpp b/compiler-rt/lib/fuzzer/FuzzerDriver.cpp
+index ad3a65a..0b12407 100644
+--- a/compiler-rt/lib/fuzzer/FuzzerDriver.cpp
++++ b/compiler-rt/lib/fuzzer/FuzzerDriver.cpp
+@@ -691,6 +691,7 @@ int FuzzerDriver(int *argc, char ***argv, UserCallback Callback) {
+   Options.IgnoreOOMs = Flags.ignore_ooms;
+   Options.IgnoreCrashes = Flags.ignore_crashes;
+   Options.MaxTotalTimeSec = Flags.max_total_time;
++  Options.StaleCorpusTimeoutSec = Flags.stale_corpus_timeout;
+   Options.DoCrossOver = Flags.cross_over;
+   Options.CrossOverUniformDist = Flags.cross_over_uniform_dist;
+   Options.MutateDepth = Flags.mutate_depth;
+@@ -917,8 +918,9 @@ int FuzzerDriver(int *argc, char ***argv, UserCallback Callback) {
+   F->Loop(CorporaFiles);
+ 
+   if (Flags.verbosity)
+-    Printf("Done %zd runs in %zd second(s)\n", F->getTotalNumberOfRuns(),
+-           F->secondsSinceProcessStartUp());
++    Printf("Done %zd runs in %zd second(s), %zd second(s) without new corpus\n",
++           F->getTotalNumberOfRuns(), F->secondsSinceProcessStartUp(),
++           F->secondsSinceLastNewCorpus());
+   F->PrintFinalStats();
+ 
+   exit(0);  // Don't let F destroy itself.
+diff --git a/compiler-rt/lib/fuzzer/FuzzerFlags.def b/compiler-rt/lib/fuzzer/FuzzerFlags.def
+index 96282b8..8b6f004 100644
+--- a/compiler-rt/lib/fuzzer/FuzzerFlags.def
++++ b/compiler-rt/lib/fuzzer/FuzzerFlags.def
+@@ -56,6 +56,9 @@ FUZZER_FLAG_INT(timeout_exitcode, 70, "When libFuzzer reports a timeout "
+   "this exit code will be used.")
+ FUZZER_FLAG_INT(max_total_time, 0, "If positive, indicates the maximal total "
+                                    "time in seconds to run the fuzzer.")
++FUZZER_FLAG_INT(stale_corpus_timeout, 0,
++                "If positive, indicates the maximum time in seconds to run the "
++                "fuzzer after new input is added to the corpus.")
+ FUZZER_FLAG_INT(help, 0, "Print help.")
+ FUZZER_FLAG_INT(fork, 0, "Experimental mode where fuzzing happens "
+                 "in a subprocess")
+diff --git a/compiler-rt/lib/fuzzer/FuzzerFork.cpp b/compiler-rt/lib/fuzzer/FuzzerFork.cpp
+index e544cd8..b8d3639 100644
+--- a/compiler-rt/lib/fuzzer/FuzzerFork.cpp
++++ b/compiler-rt/lib/fuzzer/FuzzerFork.cpp
+@@ -98,6 +98,7 @@ struct GlobalEnv {
+   std::vector<std::size_t> FilesSizes;
+   Random *Rand;
+   std::chrono::system_clock::time_point ProcessStartTime;
++  std::chrono::system_clock::time_point LastNewCorpusTime;
+   int Verbosity = 0;
+   int Group = 0;
+   int NumCorpuses = 8;
+@@ -117,11 +118,18 @@ struct GlobalEnv {
+         .count();
+   }
+ 
++  size_t secondsSinceLastNewCorpus() const {
++    return std::chrono::duration_cast<std::chrono::seconds>(
++               std::chrono::system_clock::now() - LastNewCorpusTime)
++        .count();
++  }
++
+   FuzzJob *CreateNewJob(size_t JobId) {
+     Command Cmd(Args);
+     Cmd.removeFlag("fork");
+     Cmd.removeFlag("runs");
+     Cmd.removeFlag("collect_data_flow");
++    Cmd.removeFlag("stale_corpus_timeout");
+     for (auto &C : CorpusDirs) // Remove all corpora from the args.
+       Cmd.removeArgument(C);
+     Cmd.addFlag("reload", "0");  // working in an isolated dir, no reload.
+@@ -196,6 +204,15 @@ struct GlobalEnv {
+     return Job;
+   }
+ 
++  void PrintStats(Stats *Stats, FuzzJob *Job) {
++    Printf("#%zd: cov: %zd ft: %zd corp: %zd exec/s: %zd oom/timeout/crash: "
++           "%zd/%zd/%zd time: %zds job: %zd dft_time: %d stale: %zd\n",
++           NumRuns, Cov.size(), Features.size(), Files.size(),
++           Stats->average_exec_per_sec, NumOOMs, NumTimeouts, NumCrashes,
++           secondsSinceProcessStartUp(), Job->JobId, Job->DftTimeInSeconds,
++           secondsSinceLastNewCorpus());
++  }
++
+   void RunOneMergeJob(FuzzJob *Job) {
+     auto Stats = ParseFinalStatsFromLog(Job->LogPath);
+     NumRuns += Stats.number_of_executed_units;
+@@ -219,14 +236,11 @@ struct GlobalEnv {
+         }
+       }
+     }
+-    // if (!FilesToAdd.empty() || Job->ExitCode != 0)
+-    Printf("#%zd: cov: %zd ft: %zd corp: %zd exec/s: %zd "
+-           "oom/timeout/crash: %zd/%zd/%zd time: %zds job: %zd dft_time: %d\n",
+-           NumRuns, Cov.size(), Features.size(), Files.size(),
+-           Stats.average_exec_per_sec, NumOOMs, NumTimeouts, NumCrashes,
+-           secondsSinceProcessStartUp(), Job->JobId, Job->DftTimeInSeconds);
+ 
+-    if (MergeCandidates.empty()) return;
++    if (MergeCandidates.empty()) {
++      PrintStats(&Stats, Job);
++      return;
++    }
+ 
+     std::vector<std::string> FilesToAdd;
+     std::set<uint32_t> NewFeatures, NewCov;
+@@ -257,6 +271,9 @@ struct GlobalEnv {
+         if (TPC.PcIsFuncEntry(TE))
+           PrintPC("  NEW_FUNC: %p %F %L\n", "",
+                   TPC.GetNextInstructionPc(TE->PC));
++    if (!FilesToAdd.empty())
++      LastNewCorpusTime = std::chrono::system_clock::now();
++    PrintStats(&Stats, Job);
+   }
+ 
+   void CollectDFT(const std::string &InputPath) {
+@@ -381,6 +398,8 @@ void FuzzWithFork(Random &Rand, const FuzzingOptions &Options,
+     FuzzQ.Push(Env.CreateNewJob(JobId++));
+   }
+ 
++  Env.LastNewCorpusTime = std::chrono::system_clock::now();
++
+   while (true) {
+     std::unique_ptr<FuzzJob> Job(MergeQ.Pop());
+     if (!Job)
+@@ -462,12 +481,20 @@ void FuzzWithFork(Random &Rand, const FuzzingOptions &Options,
+     // and we will wait while joining them.
+     // We also don't stop instantly: other jobs need to finish.
+     if (Options.MaxTotalTimeSec > 0 &&
+-        Env.secondsSinceProcessStartUp() >= (size_t)Options.MaxTotalTimeSec) {
++        Env.secondsSinceProcessStartUp() > (size_t)Options.MaxTotalTimeSec) {
+       Printf("INFO: fuzzed for %zd seconds, wrapping up soon\n",
+              Env.secondsSinceProcessStartUp());
+       StopJobs();
+       break;
+     }
++    if (Options.StaleCorpusTimeoutSec > 0 &&
++        Env.secondsSinceLastNewCorpus() >
++            (size_t)Options.StaleCorpusTimeoutSec) {
++      Printf("INFO: no new corpus for %zd seconds, wrapping up soon\n",
++             Env.secondsSinceLastNewCorpus());
++      StopJobs();
++      break;
++    }
+     if (Env.NumRuns >= Options.MaxNumberOfRuns) {
+       Printf("INFO: fuzzed for %zd iterations, wrapping up soon\n",
+              Env.NumRuns);
+diff --git a/compiler-rt/lib/fuzzer/FuzzerInternal.h b/compiler-rt/lib/fuzzer/FuzzerInternal.h
+index 8850470..e68cdf3 100644
+--- a/compiler-rt/lib/fuzzer/FuzzerInternal.h
++++ b/compiler-rt/lib/fuzzer/FuzzerInternal.h
+@@ -44,10 +44,18 @@ public:
+         .count();
+   }
+ 
++  size_t secondsSinceLastNewCorpus() {
++    return duration_cast<seconds>(system_clock::now() - LastNewCorpusTime)
++        .count();
++  }
++
+   bool TimedOut() {
+-    return Options.MaxTotalTimeSec > 0 &&
+-           secondsSinceProcessStartUp() >
+-               static_cast<size_t>(Options.MaxTotalTimeSec);
++    return (Options.MaxTotalTimeSec > 0 &&
++            secondsSinceProcessStartUp() >
++                static_cast<size_t>(Options.MaxTotalTimeSec)) ||
++           (Options.StaleCorpusTimeoutSec > 0 &&
++            secondsSinceLastNewCorpus() >
++                static_cast<size_t>(Options.StaleCorpusTimeoutSec));
+   }
+ 
+   size_t execPerSec() {
+@@ -137,6 +145,7 @@ private:
+   DataFlowTrace DFT;
+ 
+   system_clock::time_point ProcessStartTime = system_clock::now();
++  system_clock::time_point LastNewCorpusTime = system_clock::now();
+   system_clock::time_point UnitStartTime, UnitStopTime;
+   long TimeOfLongestUnitInSeconds = 0;
+   long EpochOfLastReadOfOutputCorpus = 0;
+diff --git a/compiler-rt/lib/fuzzer/FuzzerLoop.cpp b/compiler-rt/lib/fuzzer/FuzzerLoop.cpp
+index 6f415dd..fe99daa 100644
+--- a/compiler-rt/lib/fuzzer/FuzzerLoop.cpp
++++ b/compiler-rt/lib/fuzzer/FuzzerLoop.cpp
+@@ -352,6 +352,8 @@ void Fuzzer::PrintStats(const char *Where, const char *End, size_t Units,
+ 
+   Printf(" exec/s: %zd", ExecPerSec);
+   Printf(" rss: %zdMb", GetPeakRSSMb());
++  if (Options.StaleCorpusTimeoutSec > 0)
++    Printf(" stale: %zd", secondsSinceLastNewCorpus());
+   Printf("%s", End);
+ }
+ 
+@@ -535,6 +537,7 @@ bool Fuzzer::RunOne(const uint8_t *Data, size_t Size, bool MayDeleteFile,
+   size_t NumNewFeatures = Corpus.NumFeatureUpdates() - NumUpdatesBefore;
+   if (NumNewFeatures || ForceAddToCorpus) {
+     TPC.UpdateObservedPCs();
++    LastNewCorpusTime = UnitStopTime;
+     auto NewII =
+         Corpus.AddToCorpus({Data, Data + Size}, NumNewFeatures, MayDeleteFile,
+                            TPC.ObservedFocusFunction(), ForceAddToCorpus,
+@@ -873,7 +876,8 @@ void Fuzzer::Loop(std::vector<SizedFile> &CorporaFiles) {
+   DFT.Clear();  // No need for DFT any more.
+   TPC.SetPrintNewPCs(Options.PrintNewCovPcs);
+   TPC.SetPrintNewFuncs(Options.PrintNewCovFuncs);
+-  system_clock::time_point LastCorpusReload = system_clock::now();
++  system_clock::time_point LastCorpusReload = LastNewCorpusTime =
++      system_clock::now();
+ 
+   TmpMaxMutationLen =
+       Min(MaxMutationLen, Max(size_t(4), Corpus.MaxInputSize()));
+diff --git a/compiler-rt/lib/fuzzer/FuzzerOptions.h b/compiler-rt/lib/fuzzer/FuzzerOptions.h
+index 6478b63..e54e0c7 100644
+--- a/compiler-rt/lib/fuzzer/FuzzerOptions.h
++++ b/compiler-rt/lib/fuzzer/FuzzerOptions.h
+@@ -28,6 +28,7 @@ struct FuzzingOptions {
+   bool IgnoreOOMs = true;
+   bool IgnoreCrashes = false;
+   int MaxTotalTimeSec = 0;
++  int StaleCorpusTimeoutSec = 0;
+   int RssLimitMb = 0;
+   int MallocLimitMb = 0;
+   bool DoCrossOver = true;
+diff --git a/compiler-rt/test/fuzzer/SleepOneSecondTest.cpp b/compiler-rt/test/fuzzer/SleepOneSecondTest.cpp
+index b91c4b7..aa4f44b 100644
+--- a/compiler-rt/test/fuzzer/SleepOneSecondTest.cpp
++++ b/compiler-rt/test/fuzzer/SleepOneSecondTest.cpp
+@@ -7,8 +7,11 @@
+ #include <cstdint>
+ #include <thread>
+ 
++static volatile int Runs;
++
+ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *Data, size_t Size) {
+   std::this_thread::sleep_for(std::chrono::seconds(1));
++  if (++Runs >= 3)
++    Runs = 3;
+   return 0;
+ }
+-
+diff --git a/compiler-rt/test/fuzzer/stale_corpus_timeout.test b/compiler-rt/test/fuzzer/stale_corpus_timeout.test
+new file mode 100644
+index 0000000..4c0fa8d
+--- /dev/null
++++ b/compiler-rt/test/fuzzer/stale_corpus_timeout.test
+@@ -0,0 +1,13 @@
++RUN: %cpp_compiler %S/SleepOneSecondTest.cpp -o %t-SleepOneSecondTest
++
++# New coverage at t=3s resets the timer; exits at t=6s with 3s stale.
++RUN: %run %t-SleepOneSecondTest -runs=50 -mutate_depth=1 -stale_corpus_timeout=2 2>&1 | FileCheck %s --check-prefix=RESET
++RESET: Done 6 runs in {{[5-7]}} second(s), {{[2-3]}} second(s) without new corpus
++
++# max_total_time=4 triggers at t=5s (only 2s after the t=3s coverage find).
++RUN: %run %t-SleepOneSecondTest -mutate_depth=1 -stale_corpus_timeout=4 -max_total_time=4 2>&1 | FileCheck %s --check-prefix=MAX_TIME
++MAX_TIME: Done 5 runs in {{[4-6]}} second(s), {{[1-2]}} second(s) without new corpus
++
++# fork with new termination condition
++RUN: %run %t-SleepOneSecondTest -runs=50 -stale_corpus_timeout=3 -fork=1 2>&1 | FileCheck %s --check-prefix=FORK
++FORK: INFO: no new corpus for {{[0-9]+}} seconds
+diff --git a/llvm/docs/LibFuzzer.rst b/llvm/docs/LibFuzzer.rst
+index 2137740..53b82fd 100644
+--- a/llvm/docs/LibFuzzer.rst
++++ b/llvm/docs/LibFuzzer.rst
+@@ -287,6 +287,9 @@ The most important command line options are:
+ ``-max_total_time``
+   If positive, indicates the maximum total time in seconds to run the fuzzer.
+   If 0 (the default), run indefinitely.
++``-stale_corpus_timeout``
++  If positive, indicates the maximum time in seconds to run the fuzzer after new
++  input is added to the corpus.
+ ``-merge``
+   If set to 1, any corpus inputs from the 2nd, 3rd etc. corpus directories
+   that trigger new code coverage will be merged into the first corpus

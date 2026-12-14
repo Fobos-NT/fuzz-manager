@@ -14,6 +14,9 @@
 #
 ################################################################################
 
-FROM ghcr.io/fobos-nt/fuzz-manager/base-builder
+ARG BASE_REGISTRY=ghcr.io/fobos-nt/fuzz-manager
+ARG BASE_TAG=latest
+FROM ${BASE_REGISTRY}/base-builder:${BASE_TAG}
 
+COPY jazzer-js.patch jazzer_libfuzzer.patch /opt/jazzer-patches/
 RUN install_javascript.sh

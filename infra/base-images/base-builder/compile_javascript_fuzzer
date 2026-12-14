@@ -28,10 +28,18 @@ fi
 
 fuzzer_basename=$(basename -s .js $fuzz_target)
 
+jazzerjs_cli='$project_dir/node_modules/@jazzer.js/core/dist/cli.js'
+if [ -d /opt/jazzer/jazzer.js ]; then
+  [ -d "$OUT/jazzer.js" ] || cp -a /opt/jazzer/jazzer.js "$OUT/jazzer.js"
+  jazzerjs_cli='$this_dir/jazzer.js/node_modules/@jazzer.js/core/dist/cli.js'
+fi
+
 # Create an execution wrapper that executes Jazzer.js with the correct arguments.
 echo "#!/bin/bash
 # LLVMFuzzerTestOneInput so that the wrapper script is recognized as a fuzz target for 'check_build'.
-project_dir=\$(dirname \"\$0\")/$project
-\$project_dir/node_modules/@jazzer.js/core/dist/cli.js \$project_dir/$fuzz_target $jazzerjs_args \$JAZZERJS_EXTRA_ARGS -- \$@" > $OUT/$fuzzer_basename
+this_dir=\$(dirname \"\$0\")
+project_dir=\$this_dir/$project
+export NODE_PATH=\"\$this_dir/jazzer.js/node_modules\${NODE_PATH:+:\$NODE_PATH}\"
+node $jazzerjs_cli \$project_dir/$fuzz_target $jazzerjs_args \$JAZZERJS_EXTRA_ARGS -- \$@" > $OUT/$fuzzer_basename
 
 chmod +x $OUT/$fuzzer_basename

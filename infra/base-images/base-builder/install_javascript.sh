@@ -32,3 +32,27 @@ echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.co
 
 apt-get update
 apt-get install nodejs -y
+
+apt-get install -y --no-install-recommends cmake git lld ninja-build patch
+mkdir -p /opt/jazzer
+git clone --depth 1 --branch v4.0.0 \
+  https://github.com/CodeIntelligenceTesting/jazzer.js /opt/jazzer/jazzer.js
+cd /opt/jazzer/jazzer.js
+
+# Adds custom-mutator support to Jazzer.js.
+git apply /opt/jazzer-patches/jazzer-js.patch
+
+# Backport https://github.com/llvm/llvm-project/commit/af2d76922b54fc347faac9727b0748387fea043f
+# (-stale_corpus_timeout) into the compiler-rt snapshot fetched by CMake.
+sed -i '/SOURCE_SUBDIR compiler-rt/a\  PATCH_COMMAND patch -p1 -i /opt/jazzer-patches/jazzer_libfuzzer.patch' \
+  packages/fuzzer/CMakeLists.txt
+
+npm ci
+npm run build
+npm run build --workspace=@jazzer.js/fuzzer
+
+rm -rf .git packages/fuzzer/build
+
+printf '#!/bin/sh\nexec node /opt/jazzer/jazzer.js/packages/core/dist/cli.js "$@"\n' \
+  > /usr/local/bin/jazzer
+chmod +x /usr/local/bin/jazzer

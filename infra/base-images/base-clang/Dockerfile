@@ -38,12 +38,14 @@ RUN apt-get update && apt-get install -y wget sudo && \
 
 COPY checkout_build_install_llvm.sh /root/
 COPY configure_clang_alt.sh /root/
+COPY llvm-af2d769-stale-corpus-timeout.patch /root/
 
 # Keep all steps in the same script to decrease the number of intermediate
 # layes in docker file.
 ARG FULL_LLVM_BUILD
 RUN FULL_LLVM_BUILD=$FULL_LLVM_BUILD /root/checkout_build_install_llvm.sh
-RUN rm /root/checkout_build_install_llvm.sh /root/configure_clang_alt.sh
+RUN rm /root/checkout_build_install_llvm.sh /root/configure_clang_alt.sh \
+    /root/llvm-af2d769-stale-corpus-timeout.patch
 
 # Setup the environment.
 ENV CC "clang"

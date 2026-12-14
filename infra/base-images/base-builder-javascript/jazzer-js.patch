@@ -1,0 +1,438 @@
+diff --git a/docs/fuzz-settings.md b/docs/fuzz-settings.md
+index 43f3489..50fc170 100644
+--- a/docs/fuzz-settings.md
++++ b/docs/fuzz-settings.md
+@@ -350,6 +350,53 @@ environment variable to the command:
+ JAZZER_CUSTOM_HOOKS='["./myCustomHooks-1.js","./myCustomHooks-2.js"]' npm run fuzz
+ ```
+ 
++### `customMutatorLibrary` : [string]
++
++Default: `""`
++
++Path to a native shared library that provides a custom mutator for libFuzzer. The function signatures
++follow libFuzzer's [custom mutator
++interface](https://llvm.org/docs/LibFuzzer.html#custom-mutators).
++
++The library must export the following function with C linkage:
++
++```c
++size_t LLVMFuzzerCustomMutator(uint8_t *data, size_t size, size_t max_size,
++                               unsigned int seed);
++```
++
++It may additionally export a custom crossover function:
++
++```c
++size_t LLVMFuzzerCustomCrossOver(const uint8_t *data1, size_t size1,
++                                 const uint8_t *data2, size_t size2,
++                                 uint8_t *out, size_t max_out_size,
++                                 unsigned int seed);
++```
++
++**CLI:** To load `./mutator.so` in command line mode, use the flag
++`--customMutatorLibrary=./mutator.so`:
++
++```bash
++npx jazzer my-fuzz-file --customMutatorLibrary=./mutator.so
++```
++
++**Jest:** Add the library to the Jazzer.js configuration file
++`.jazzerjsrc.json`:
++
++```json
++{
++	"customMutatorLibrary": "./mutator.so"
++}
++```
++
++**ENV:** To load the library in CLI or Jest mode, set the following environment
++variable:
++
++```bash
++JAZZER_CUSTOM_MUTATOR_LIBRARY=./mutator.so npm run fuzz
++```
++
+ ### `dictionaryEntries` : [array\<string | Uint8Array | Int8Array\>]
+ 
+ Default: undefined
+diff --git a/docs/fuzz-targets.md b/docs/fuzz-targets.md
+index d75da52..2cfe567 100644
+--- a/docs/fuzz-targets.md
++++ b/docs/fuzz-targets.md
+@@ -238,6 +238,7 @@ Here we list some of the most important parameters:
+ | `-i`, `--includes` / `-e`, `--excludes` | Part of filepath names to include/exclude in the instrumentation. A tailing `/` should be used to include directories and prevent confusion with filenames. `*` can be used to include all files. Can be specified multiple times. Default will include everything outside the `node_modules` directory. If either of these flags are set the default value for the other is ignored. |
+ | `--sync`                                | Enables synchronous fuzzing. **May only be used for entirely synchronous code**.                                                                                                                                                                                                                                                                                                      |
+ | `-h`, `--customHooks`                   | Filenames with custom hooks. Several hooks per file are possible. See further details in [docs/fuzz-settings.md](fuzz-settings.md#customhooks--arraystring).                                                                                                                                                                                                                          |
++| `--customMutatorLibrary`                | Path to a native shared library exporting `LLVMFuzzerCustomMutator` and, optionally, `LLVMFuzzerCustomCrossOver`. See further details in [docs/fuzz-settings.md](fuzz-settings.md#custommutatorlibrary--string).                                                                                                                                                                      |
+ | `--help`                                | Detailed help message containing all flags.                                                                                                                                                                                                                                                                                                                                           |
+ | `-- <fuzzingEngineFlags>`               | Parameters after `--` are forwarded to the internal fuzzing engine (`libFuzzer`). Available settings can be found in its [options documentation](https://www.llvm.org/docs/LibFuzzer.html#options).                                                                                                                                                                                   |
+ 
+diff --git a/packages/core/cli.ts b/packages/core/cli.ts
+index 13ccdf5..98fab7d 100644
+--- a/packages/core/cli.ts
++++ b/packages/core/cli.ts
+@@ -133,6 +133,18 @@ yargs(process.argv.slice(2))
+ 					group: "Fuzzer:",
+ 					type: "string",
+ 				})
++				.option("customMutatorLibrary", {
++					alias: ["custom_mutator_library"],
++					defaultDescription: `${JSON.stringify(
++						defaultCLIOptions.customMutatorLibrary,
++					)}`,
++					describe:
++						"Path to a native library that exports LLVMFuzzerCustomMutator " +
++						"and, optionally, LLVMFuzzerCustomCrossOver. The library is " +
++						"loaded into the fuzzing process and used for input mutations.",
++					group: "Fuzzer:",
++					type: "string",
++				})
+ 				.option("expectedErrors", {
+ 					alias: ["expected_errors", "x"],
+ 					array: true,
+diff --git a/packages/core/core.ts b/packages/core/core.ts
+index 51fe5fd..78c5583 100644
+--- a/packages/core/core.ts
++++ b/packages/core/core.ts
+@@ -235,6 +235,13 @@ export async function startFuzzing(
+ 	});
+ }
+ 
++function configureCustomMutatorLibrary(options: OptionsManager): void {
++	const library = options.get("customMutatorLibrary");
++	fuzzer.fuzzer.configureCustomMutatorLibrary(
++		library ? path.resolve(library) : null,
++	);
++}
++
+ export async function startFuzzingNoInit(
+ 	fuzzFn: FindingAwareFuzzTarget,
+ 	options: OptionsManager,
+@@ -249,6 +256,7 @@ export async function startFuzzingNoInit(
+ 	};
+ 
+ 	try {
++		configureCustomMutatorLibrary(options);
+ 		const fuzzerOptions = buildFuzzerOption(options);
+ 		if (options.get("sync")) {
+ 			await fuzzer.fuzzer.startFuzzing(
+diff --git a/packages/core/options.ts b/packages/core/options.ts
+index 66dfae2..d25da93 100644
+--- a/packages/core/options.ts
++++ b/packages/core/options.ts
+@@ -38,6 +38,9 @@ export interface Options {
+ 	coverageReporters: string[];
+ 	// Files to load that contain custom hooks.
+ 	customHooks: string[];
++	// Native library exporting LLVMFuzzerCustomMutator and, optionally,
++	// LLVMFuzzerCustomCrossOver.
++	customMutatorLibrary: string;
+ 	// Fuzzing dictionaries
+ 	dictionaryEntries: (string | Uint8Array | Int8Array)[];
+ 	// Disable bug detectors by name.
+@@ -97,6 +100,7 @@ export const defaultCLIOptions: Options = Object.freeze({
+ 	coverageDirectory: "coverage",
+ 	coverageReporters: ["json", "text", "lcov", "clover"], // default Jest reporters
+ 	customHooks: [],
++	customMutatorLibrary: "",
+ 	dictionaryEntries: [],
+ 	disableBugDetectors: [],
+ 	dryRun: false,
+diff --git a/packages/fuzzer/CMakeLists.txt b/packages/fuzzer/CMakeLists.txt
+index 0331aff..1bacac9 100644
+--- a/packages/fuzzer/CMakeLists.txt
++++ b/packages/fuzzer/CMakeLists.txt
+@@ -70,7 +70,7 @@ file(GLOB SOURCE_FILES "*.cpp" "*.h" "shared/*.cpp" "shared/*.h")
+ add_library(${PROJECT_NAME} SHARED ${SOURCE_FILES} ${CMAKE_JS_SRC})
+ set_target_properties(${PROJECT_NAME} PROPERTIES PREFIX "" SUFFIX ".node")
+ target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_JS_INC})
+-target_link_libraries(${PROJECT_NAME} ${CMAKE_JS_LIB})
++target_link_libraries(${PROJECT_NAME} ${CMAKE_JS_LIB} ${CMAKE_DL_LIBS})
+ 
+ # We're not sure why but sometimes systems don't end up setting LLVM_TARGET_TRIPLE used in llvm's cmake to eventually
+ # set COMPILER_RT_DEFAULT_TARGET which is necessary for compiler-rt to build
+diff --git a/packages/fuzzer/README.md b/packages/fuzzer/README.md
+index 9333484..40d4944 100644
+--- a/packages/fuzzer/README.md
++++ b/packages/fuzzer/README.md
+@@ -12,6 +12,14 @@ functions; see [the test](fuzzer.test.ts) for an example. In sync mode
+ default async mode, libFuzzer runs on a separate native thread and communicates
+ with the JS event loop via a thread-safe function.
+ 
++The addon can also load a native custom mutator library with
++`configureCustomMutatorLibrary(path)`. The library has to export
++`LLVMFuzzerCustomMutator` and may export `LLVMFuzzerCustomCrossOver`; both
++functions are called by libFuzzer on the native fuzzing thread (or on the main
++thread in sync mode). See
++[fuzz-settings.md](../../docs/fuzz-settings.md#custommutatorlibrary--string) for
++the full ABI and usage documentation.
++
+ ## Development
+ 
+ The project can be built with `npm run build` (which is incremental after the
+diff --git a/packages/fuzzer/addon.cpp b/packages/fuzzer/addon.cpp
+index b384ed2..391c3ba 100644
+--- a/packages/fuzzer/addon.cpp
++++ b/packages/fuzzer/addon.cpp
+@@ -14,6 +14,7 @@
+ 
+ #include <iostream>
+ 
++#include "custom_mutator.h"
+ #include "fuzzing_async.h"
+ #include "fuzzing_sync.h"
+ 
+@@ -61,6 +62,8 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
+ 
+   exports["startFuzzing"] = Napi::Function::New<StartFuzzing>(env);
+   exports["startFuzzingAsync"] = Napi::Function::New<StartFuzzingAsync>(env);
++  exports["configureCustomMutatorLibrary"] =
++      Napi::Function::New<ConfigureCustomMutatorLibrary>(env);
+ 
+   RegisterCallbackExports(env, exports);
+   return exports;
+diff --git a/packages/fuzzer/addon.ts b/packages/fuzzer/addon.ts
+index 96d5b4f..387e76d 100644
+--- a/packages/fuzzer/addon.ts
++++ b/packages/fuzzer/addon.ts
+@@ -67,6 +67,7 @@ type NativeAddon = {
+ 
+ 	startFuzzing: StartFuzzingSyncFn;
+ 	startFuzzingAsync: StartFuzzingAsyncFn;
++	configureCustomMutatorLibrary: (path: string | null) => void;
+ };
+ 
+ function addonFilename(): string {
+diff --git a/packages/fuzzer/custom_mutator.cpp b/packages/fuzzer/custom_mutator.cpp
+new file mode 100644
+index 0000000..0321113
+--- /dev/null
++++ b/packages/fuzzer/custom_mutator.cpp
+@@ -0,0 +1,154 @@
++#include "custom_mutator.h"
++
++#include <cstddef>
++#include <cstdint>
++#include <string>
++
++#include <fuzzer/FuzzerDefs.h>
++#include <fuzzer/FuzzerExtFunctions.h>
++
++#ifdef _WIN32
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#include <windows.h>
++#else
++#include <dlfcn.h>
++#include <limits.h>
++#include <stdlib.h>
++#endif
++
++namespace {
++
++using CustomMutatorFn = size_t (*)(uint8_t *, size_t, size_t, unsigned int);
++using CustomCrossOverFn = size_t (*)(const uint8_t *, size_t, const uint8_t *,
++                                     size_t, uint8_t *, size_t, unsigned int);
++
++CustomMutatorFn gCustomMutator = nullptr;
++CustomCrossOverFn gCustomCrossOver = nullptr;
++
++#ifdef _WIN32
++using LibraryHandle = HMODULE;
++#else
++using LibraryHandle = void *;
++#endif
++
++#ifdef _WIN32
++std::wstring ToWideString(const std::string &value) {
++  if (value.empty()) {
++    return {};
++  }
++  const int length =
++      MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(),
++                          static_cast<int>(value.size()), nullptr, 0);
++  if (length <= 0) {
++    return {};
++  }
++  std::wstring result(static_cast<size_t>(length), L'\0');
++  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(),
++                      static_cast<int>(value.size()), result.data(), length);
++  return result;
++}
++#endif
++
++LibraryHandle OpenLibrary(const std::string &path) {
++#ifdef _WIN32
++  const std::wstring widePath = ToWideString(path);
++  if (widePath.empty()) {
++    return nullptr;
++  }
++  return LoadLibraryExW(widePath.c_str(), nullptr,
++                        LOAD_WITH_ALTERED_SEARCH_PATH);
++#else
++  return dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
++#endif
++}
++
++std::string LastLibraryError() {
++#ifdef _WIN32
++  return "Windows error " + std::to_string(GetLastError());
++#else
++  const char *error = dlerror();
++  return error != nullptr ? error : "unknown error";
++#endif
++}
++
++template <typename T> T FindSymbol(LibraryHandle library, const char *name) {
++#ifdef _WIN32
++  return reinterpret_cast<T>(GetProcAddress(library, name));
++#else
++  return reinterpret_cast<T>(dlsym(library, name));
++#endif
++}
++
++#if defined(__APPLE__)
++void MakeAddonGloballyVisible(Napi::Env env) {
++  Dl_info info{};
++  if (dladdr(reinterpret_cast<void *>(&ConfigureCustomMutatorLibrary), &info) ==
++          0 ||
++      info.dli_fname == nullptr) {
++    throw Napi::Error::New(
++        env, "Failed to determine the path of the Jazzer.js native addon");
++  }
++
++  char resolvedPath[PATH_MAX];
++  const char *addonPath = realpath(info.dli_fname, resolvedPath) != nullptr
++                              ? resolvedPath
++                              : info.dli_fname;
++  if (dlopen(addonPath, RTLD_NOW | RTLD_NOLOAD | RTLD_GLOBAL) == nullptr) {
++    throw Napi::Error::New(
++        env, "Failed to make the Jazzer.js native addon visible to the custom "
++             "mutator library: " +
++                 LastLibraryError());
++  }
++}
++#endif
++
++} // namespace
++
++extern "C" int LLVMFuzzerInitialize(int * /*argc*/, char *** /*argv*/) {
++  if (fuzzer::EF != nullptr) {
++    fuzzer::EF->LLVMFuzzerCustomMutator = gCustomMutator;
++    fuzzer::EF->LLVMFuzzerCustomCrossOver = gCustomCrossOver;
++  }
++  return 0;
++}
++
++void ConfigureCustomMutatorLibrary(const Napi::CallbackInfo &info) {
++  Napi::Env env = info.Env();
++  if (info.Length() != 1 ||
++      (!info[0].IsString() && !info[0].IsNull() && !info[0].IsUndefined())) {
++    throw Napi::Error::New(
++        env, "configureCustomMutatorLibrary expects a string path or null");
++  }
++
++  const std::string path =
++      info[0].IsString() ? info[0].As<Napi::String>().Utf8Value() : "";
++  if (path.empty()) {
++    gCustomMutator = nullptr;
++    gCustomCrossOver = nullptr;
++    return;
++  }
++
++  LibraryHandle library = OpenLibrary(path);
++  if (library == nullptr) {
++    throw Napi::Error::New(env, "Failed to load custom mutator library '" +
++                                    path + "': " + LastLibraryError());
++  }
++
++#if defined(__APPLE__)
++  MakeAddonGloballyVisible(env);
++#endif
++
++  auto mutator =
++      FindSymbol<CustomMutatorFn>(library, "LLVMFuzzerCustomMutator");
++  if (mutator == nullptr) {
++    throw Napi::Error::New(env, "Custom mutator library '" + path +
++                                    "' does not export "
++                                    "LLVMFuzzerCustomMutator");
++  }
++
++  gCustomCrossOver =
++      FindSymbol<CustomCrossOverFn>(library, "LLVMFuzzerCustomCrossOver");
++  gCustomMutator = mutator;
++}
+diff --git a/packages/fuzzer/custom_mutator.h b/packages/fuzzer/custom_mutator.h
+new file mode 100644
+index 0000000..e99e5b8
+--- /dev/null
++++ b/packages/fuzzer/custom_mutator.h
+@@ -0,0 +1,19 @@
++// Copyright 2026 Code Intelligence GmbH
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//      http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++#pragma once
++
++#include <napi.h>
++
++void ConfigureCustomMutatorLibrary(const Napi::CallbackInfo &info);
+diff --git a/packages/fuzzer/fuzzer.test.ts b/packages/fuzzer/fuzzer.test.ts
+index c18580c..28cedf5 100644
+--- a/packages/fuzzer/fuzzer.test.ts
++++ b/packages/fuzzer/fuzzer.test.ts
+@@ -14,6 +14,8 @@
+  * limitations under the License.
+  */
+ 
++import path from "path";
++
+ import { fuzzer } from "./fuzzer";
+ 
+ describe("compare hooks", () => {
+@@ -50,3 +52,13 @@ describe("incrementCounter", () => {
+ 		}
+ 	});
+ });
++
++describe("configureCustomMutatorLibrary", () => {
++	it("reports a missing library", () => {
++		expect(() =>
++			fuzzer.configureCustomMutatorLibrary(
++				path.join(__dirname, "does-not-exist.so"),
++			),
++		).toThrow("Failed to load custom mutator library");
++	});
++});
+diff --git a/packages/fuzzer/fuzzer.ts b/packages/fuzzer/fuzzer.ts
+index 1330bb4..8382e6c 100644
+--- a/packages/fuzzer/fuzzer.ts
++++ b/packages/fuzzer/fuzzer.ts
+@@ -29,6 +29,7 @@ export interface Fuzzer {
+ 	tracer: Tracer;
+ 	startFuzzing: typeof addon.startFuzzing;
+ 	startFuzzingAsync: typeof addon.startFuzzingAsync;
++	configureCustomMutatorLibrary: typeof addon.configureCustomMutatorLibrary;
+ 	printAndDumpCrashingInput: typeof addon.printAndDumpCrashingInput;
+ 	printReturnInfo: typeof addon.printReturnInfo;
+ }
+@@ -38,6 +39,7 @@ export const fuzzer: Fuzzer = {
+ 	tracer: tracer,
+ 	startFuzzing: addon.startFuzzing,
+ 	startFuzzingAsync: addon.startFuzzingAsync,
++	configureCustomMutatorLibrary: addon.configureCustomMutatorLibrary,
+ 	printAndDumpCrashingInput: addon.printAndDumpCrashingInput,
+ 	printReturnInfo: addon.printReturnInfo,
+ };

@@ -40,6 +40,11 @@ RUN git clone https://github.com/CodeIntelligenceTesting/jazzer && \
 
 WORKDIR $SRC/jazzer
 
+# Backport https://github.com/llvm/llvm-project/commit/af2d76922b54fc347faac9727b0748387fea043f
+# (-stale_corpus_timeout) into Jazzer's bundled libFuzzer.
+COPY --chown=jazzer_user:jazzer_user jazzer_libfuzzer.patch third_party/
+RUN sed -i '/"jazzer_libfuzzer".*/a\ \ \ \ patches = ["//third_party:jazzer_libfuzzer.patch"],\n\ \ \ \ patch_args = ["-p1"],' MODULE.bazel
+
 RUN echo "build --java_runtime_version=local_jdk_17" >> .bazelrc \
     && echo "build --cxxopt=-stdlib=libc++" >> .bazelrc \
     && echo "build --linkopt=-lc++" >> .bazelrc
