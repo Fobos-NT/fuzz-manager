@@ -216,6 +216,7 @@ if [ "$SANITIZER" = "introspector" ]; then
   ln -sf /usr/local/bin/llvm-nm /usr/bin/nm
   ln -sf /usr/local/bin/llvm-ranlib /usr/bin/ranlib
 
+  apt-get update || true
   if [ -f /etc/altlinux-release ]; then
     apt-get install -y libjpeg-devel zlib-devel libyaml-devel
   else

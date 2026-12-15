@@ -509,6 +509,9 @@ def get_parser():  # pylint: disable=too-many-statements,too-many-locals
 
   check_build_parser = subparsers.add_parser(
       'check_build', help='Checks that fuzzers execute without errors.')
+  check_build_parser.add_argument('--run_img',
+                                 help='runtime docker image to use.'
+                                  f"Default is {BASE_RUNNER_IMAGE}")
   _add_architecture_args(check_build_parser)
   _add_engine_args(check_build_parser, choices=constants.ENGINES)
   _add_sanitizer_args(check_build_parser, choices=constants.SANITIZERS)
@@ -1202,8 +1205,14 @@ def check_build(args):
   if not check_project_exists(args.project):
     return False
 
+  if args.run_img:
+    run_image = args.run_img
+  else:
+    run_image = _get_base_runner_image(args)
+
   if (args.fuzzer_name and not _check_fuzzer_exists(
-      args.project, args.fuzzer_name, args.architecture)):
+      args.project, args.fuzzer_name, args.architecture,
+      image_name=run_image)):
     return False
 
   env = [
@@ -1218,7 +1227,7 @@ def check_build(args):
     env += args.e
 
   run_args = _env_to_docker_args(env) + [
-      '-v', f'{args.project.out}:/out', '-t', BASE_RUNNER_IMAGE
+      '-v', f'{args.project.out}:/out', '-t', run_image
   ]
 
   if args.fuzzer_name:
