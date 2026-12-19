@@ -38,10 +38,11 @@ build_base_image() {
     local dockerfile="${context}/Dockerfile"
     local variant_args=()
     local output_args=(--load)
-    local cache_tag=cache
+    local cache_tag="cache-${variant}"
 
-    if [[ "$variant" == alt-* ]]; then
-        cache_tag="cache-${variant}"
+    if [[ "$variant" == latest ]]; then
+        dockerfile="${context}/Dockerfile"
+    elif [[ "$variant" == alt-* ]]; then
         variant_args+=(--build-arg "BASE_REGISTRY=${GHCR_REGISTRY}"
                        --build-arg "BASE_TAG=${variant}")
         if [[ "$image_name" == base-image ]]; then
@@ -51,7 +52,11 @@ build_base_image() {
                 alt-p11) variant_args+=(--build-arg "parent_image=${ALT_P11_IMAGE}") ;;
             esac
         fi
+    else
+        dockerfile="$context/${variant}.Dockerfile"
     fi
+
+
     if [[ "$PUSH_IMAGES" == 1 ]]; then
         output_args=(--push
             --cache-to "type=registry,ref=${GHCR_REGISTRY}/${image_name}:${cache_tag}"
