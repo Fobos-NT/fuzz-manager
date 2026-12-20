@@ -14,7 +14,7 @@
 #
 ################################################################################
 
-FROM gcr.io/oss-fuzz-base/base-builder:ubuntu-20-04
+FROM ghcr.io/fobos-nt/fuzz-manager/base-builder:ubuntu-20-04
 
 RUN install_swift_ubuntu-20-04.sh
 

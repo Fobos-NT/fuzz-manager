@@ -14,7 +14,7 @@
 #
 ################################################################################
 
-FROM gcr.io/oss-fuzz-base/base-builder:ubuntu-24-04
+FROM ghcr.io/fobos-nt/fuzz-manager/base-builder:ubuntu-24-04
 
 COPY llvmsymbol.diff /src/
 RUN install_swift_ubuntu-24-04.sh

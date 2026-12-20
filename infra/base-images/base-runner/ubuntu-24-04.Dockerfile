@@ -16,24 +16,26 @@
 
 # Build rust stuff in its own image. We only need the resulting binaries.
 # Keeping the rust toolchain in the image wastes 1 GB.
-FROM gcr.io/oss-fuzz-base/base-image:ubuntu-24-04 as temp-runner-binary-builder
+FROM ghcr.io/fobos-nt/fuzz-manager/base-image:ubuntu-24-04 as temp-runner-binary-builder
 
 RUN apt-get update && apt-get install -y cargo libyaml-dev
-RUN cargo install rustfilt
+RUN cargo install rustfilt --version '=0.2.1'
+RUN cargo install -F dojo casr
 
 # Using multi-stage build to copy some LLVM binaries needed in the runner image.
-FROM gcr.io/oss-fuzz-base/base-clang:ubuntu-24-04 AS base-clang
-FROM gcr.io/oss-fuzz-base/base-builder-ruby:ubuntu-24-04 AS base-ruby
+FROM ghcr.io/fobos-nt/fuzz-manager/base-clang:ubuntu-24-04 AS base-clang
+FROM ghcr.io/fobos-nt/fuzz-manager/base-builder-ruby:ubuntu-24-04 AS base-ruby
 
 # The base builder image compiles a specific Python version. Using a multi-stage build
 # to copy that same Python interpreter into the runner image saves build time and keeps
 # the Python versions in sync.
-FROM gcr.io/oss-fuzz-base/base-builder:ubuntu-24-04 AS base-builder
+FROM ghcr.io/fobos-nt/fuzz-manager/base-builder:ubuntu-24-04 AS base-builder
 
 # Real image that will be used later.
-FROM gcr.io/oss-fuzz-base/base-image:ubuntu-24-04
+FROM ghcr.io/fobos-nt/fuzz-manager/base-image:ubuntu-24-04
 
 COPY --from=temp-runner-binary-builder /root/.cargo/bin/rustfilt /usr/local/bin
+COPY --from=temp-runner-binary-builder /root/.cargo/bin/casr* /usr/local/bin/
 
 # Copy the binaries needed for code coverage and crash symbolization.
 COPY --from=base-clang /usr/local/bin/llvm-cov \
@@ -121,6 +123,7 @@ RUN apt-get update && apt-get install -y luarocks
 
 # Do this last to make developing these files easier/faster due to caching.
 COPY bad_build_check \
+    casr \
     coverage \
     coverage_helper \
     download_corpus \
@@ -132,7 +135,6 @@ COPY bad_build_check \
     parse_options.py \
     generate_differential_cov_report.py \
     profraw_update.py \
-
     targets_list \
     test_all.py \
     test_one.py \

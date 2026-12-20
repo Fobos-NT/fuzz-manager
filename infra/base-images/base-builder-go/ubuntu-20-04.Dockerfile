@@ -14,7 +14,7 @@
 #
 ################################################################################
 
-FROM gcr.io/oss-fuzz-base/base-builder:ubuntu-20-04
+FROM ghcr.io/fobos-nt/fuzz-manager/base-builder:ubuntu-20-04
 
 # Set up Golang environment variables (copied from /root/.bash_profile).
 ENV GOPATH /root/go

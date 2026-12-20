@@ -1,4 +1,4 @@
-# Copyright 2025 Google LLC
+# Copyright 2021 Google LLC
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -14,10 +14,14 @@
 #
 ################################################################################
 
-FROM gcr.io/oss-fuzz-base/base-clang:ubuntu-20-04
+# Modified by fuzz-manager from original OSS-Fuzz source.
 
-COPY install_deps_ubuntu-20-04.sh install_swift_ubuntu-20-04.sh /
-RUN /install_deps_ubuntu-20-04.sh
+ARG BASE_REGISTRY=ghcr.io/fobos-nt/fuzz-manager
+ARG BASE_TAG=latest
+FROM ${BASE_REGISTRY}/base-clang:${BASE_TAG}
+
+COPY install_deps.sh /
+RUN /install_deps.sh && rm /install_deps.sh
 
 # Build and install latest Python 3.11.
 ENV PYTHON_VERSION 3.11.13
@@ -32,6 +36,9 @@ RUN PYTHON_DEPS="\
         libffi-dev \
         libbz2-dev \
         liblzma-dev" && \
+    if [ -f /etc/altlinux-release ]; then \
+        PYTHON_DEPS="zlib-devel libncurses-devel libgdbm-devel libnss-devel libssl-devel libsqlite3-devel libreadline-devel libffi-devel bzlib-devel liblzma-devel"; \
+    fi && \
     unset CFLAGS CXXFLAGS && \
     apt-get install -y $PYTHON_DEPS && \
     cd /tmp && \
@@ -48,7 +55,8 @@ RUN PYTHON_DEPS="\
     rm -rf /usr/local/lib/python${PYTHON_VERSION%.*}/test && \
     python3 -m ensurepip && \
     python3 -m pip install --upgrade pip && \
-    apt-get remove -y $PYTHON_DEPS # https://github.com/google/oss-fuzz/issues/3888
+    if [ -f /etc/altlinux-release ]; then apt-get clean; \
+    else apt-get remove -y $PYTHON_DEPS; fi # https://github.com/google/oss-fuzz/issues/3888
 
 
 ENV CCACHE_VERSION 4.10.2
@@ -143,8 +151,12 @@ RUN cd $SRC && \
     rm -rf examples $SRC/oss-fuzz.tar.gz
 
 
-COPY precompile_honggfuzz_ubuntu_20_04 /usr/local/bin/
-RUN precompile_honggfuzz_ubuntu_20_04
+COPY precompile_honggfuzz /usr/local/bin/
+RUN precompile_honggfuzz
+
+COPY sydr_libfuzzer_wrapper.c $SRC
+COPY precompile_sydr /usr/local/bin/
+RUN precompile_sydr
 
 RUN cd $SRC && \
     git clone https://github.com/google/fuzztest && \
@@ -171,6 +183,7 @@ COPY bazel_build_fuzz_tests \
     compile_native_go_fuzzer \
     compile_native_go_fuzzer_v2 \
     compile_native_go_fuzzer_proto \
+    compile_sydr-fuzz \
     go_utils.sh \
     compile_python_fuzzer \
     debug_afl \
@@ -181,7 +194,7 @@ COPY bazel_build_fuzz_tests \
     install_python.sh \
     install_ruby.sh \
     install_rust.sh \
-    install_swift_ubuntu-20-04.sh \
+    install_swift.sh \
     make_build_replayable.py \
     python_coverage_helper.py \
     replay_build.sh \
@@ -218,15 +231,19 @@ ENV CCACHE_COMPILERTYPE clang
 
 # Build newer patchelf than the one available from Ubuntu.
 RUN cd /tmp && git clone https://github.com/NixOS/patchelf && \
-    apt-get update && apt-get install -y autoconf && \
+    apt-get update && \
+    if [ -f /etc/altlinux-release ]; then apt-get install -y autoconf automake; \
+    else apt-get install -y autoconf; fi && \
     cd patchelf && git checkout 523f401584d9584e76c9c77004e7abeb9e6c4551 && \
     unset CFLAGS && export CXXFLAGS='-stdlib=libc++' && export LDFLAGS='-lpthread' && \
     ./bootstrap.sh && ./configure && make && \
     cp /tmp/patchelf/src/patchelf /usr/local/bin && \
-    rm -rf /tmp/patchelf && apt-get remove -y autoconf
+    rm -rf /tmp/patchelf && \
+    if [ -f /etc/altlinux-release ]; then apt-get clean; \
+    else apt-get remove -y autoconf; fi
 
 COPY indexer /opt/indexer
-COPY --from=gcr.io/oss-fuzz-base/indexer /indexer/build/indexer /opt/indexer/indexer
+COPY --from=gcr.io/oss-fuzz-base/indexer:ubuntu-24-04 /indexer/build/indexer /opt/indexer/indexer
 RUN chmod a+x /opt/indexer/indexer /opt/indexer/index_build.py
 
 CMD ["compile"]

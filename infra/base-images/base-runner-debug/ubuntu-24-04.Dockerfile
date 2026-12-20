@@ -14,7 +14,7 @@
 #
 ################################################################################
 
-FROM gcr.io/oss-fuzz-base/base-runner:ubuntu-24-04
+FROM ghcr.io/fobos-nt/fuzz-manager/base-runner:ubuntu-24-04
 RUN apt-get update && apt-get install -y valgrind zip
 
 # Installing GDB 12, re https://github.com/google/oss-fuzz/issues/7513.

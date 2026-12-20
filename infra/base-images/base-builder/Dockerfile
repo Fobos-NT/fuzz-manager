@@ -243,7 +243,7 @@ RUN cd /tmp && git clone https://github.com/NixOS/patchelf && \
     else apt-get remove -y autoconf; fi
 
 COPY indexer /opt/indexer
-COPY --from=gcr.io/oss-fuzz-base/indexer /indexer/build/indexer /opt/indexer/indexer
+COPY --from=gcr.io/oss-fuzz-base/indexer:ubuntu-24-04 /indexer/build/indexer /opt/indexer/indexer
 RUN chmod a+x /opt/indexer/indexer /opt/indexer/index_build.py
 
 CMD ["compile"]

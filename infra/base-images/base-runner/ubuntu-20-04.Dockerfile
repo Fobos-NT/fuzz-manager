@@ -1,4 +1,4 @@
-# Copyright 2025 Google LLC
+# Copyright 2016 Google Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -14,26 +14,41 @@
 #
 ################################################################################
 
+# Modified by fuzz-manager from original OSS-Fuzz source.
+
+ARG BASE_REGISTRY=ghcr.io/fobos-nt/fuzz-manager
+ARG BASE_TAG=latest
+
 # Build rust stuff in its own image. We only need the resulting binaries.
 # Keeping the rust toolchain in the image wastes 1 GB.
-FROM gcr.io/oss-fuzz-base/base-image:ubuntu-20-04 as temp-runner-binary-builder
+FROM ${BASE_REGISTRY}/base-image:${BASE_TAG} as temp-runner-binary-builder
 
-RUN apt-get update && apt-get install -y cargo libyaml-dev
+RUN apt-get update && \
+    if [ -f /etc/altlinux-release ]; then \
+        apt-get install -y libyaml-devel gcc gcc-c++ make curl lcov; \
+    else apt-get install -y libyaml-dev build-essential curl lcov; fi
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path
+
+# Set the PATH environment variable to include the cargo binaries
+# The default installation path is ~/.cargo/bin, which resolves to /root/.cargo/bin when running as root
+ENV PATH="/root/.cargo/bin:${PATH}"
 RUN cargo install rustfilt
+RUN cargo install -F dojo casr
 
 # Using multi-stage build to copy some LLVM binaries needed in the runner image.
-FROM gcr.io/oss-fuzz-base/base-clang:ubuntu-20-04 AS base-clang
-FROM gcr.io/oss-fuzz-base/base-builder-ruby:ubuntu-20-04 AS base-ruby
+FROM ${BASE_REGISTRY}/base-clang:${BASE_TAG} AS base-clang
+FROM ${BASE_REGISTRY}/base-builder-ruby:${BASE_TAG} AS base-ruby
 
 # The base builder image compiles a specific Python version. Using a multi-stage build
 # to copy that same Python interpreter into the runner image saves build time and keeps
 # the Python versions in sync.
-FROM gcr.io/oss-fuzz-base/base-builder:ubuntu-20-04 AS base-builder
+FROM ${BASE_REGISTRY}/base-builder:${BASE_TAG} AS base-builder
 
 # Real image that will be used later.
-FROM gcr.io/oss-fuzz-base/base-image:ubuntu-20-04
+FROM ${BASE_REGISTRY}/base-image:${BASE_TAG}
 
 COPY --from=temp-runner-binary-builder /root/.cargo/bin/rustfilt /usr/local/bin
+COPY --from=temp-runner-binary-builder /root/.cargo/bin/casr* /usr/local/bin/
 
 # Copy the binaries needed for code coverage and crash symbolization.
 COPY --from=base-clang /usr/local/bin/llvm-cov \
@@ -53,8 +68,8 @@ RUN ldconfig && \
     ln -s /usr/local/bin/python3.11 /usr/local/bin/python3 && \
     ln -s /usr/local/bin/python3.11 /usr/local/bin/python
 
-COPY install_deps_ubuntu_20_04.sh /
-RUN /install_deps_ubuntu_20_04.sh && rm /install_deps_ubuntu_20_04.sh
+COPY install_deps.sh /
+RUN /install_deps.sh && rm /install_deps.sh
 
 ENV CODE_COVERAGE_SRC=/opt/code_coverage
 # Pin coverage to the same as in the base builder:
@@ -117,10 +132,14 @@ COPY --from=base-ruby /usr/local/bin/gem /usr/local/bin/gem
 COPY --from=base-ruby /usr/local/lib/ruby /usr/local/lib/ruby
 COPY --from=base-ruby /usr/local/include/ruby-3.3.0 /usr/local/include/ruby-3.3.0
 
-RUN apt-get update && apt-get install -y luarocks
+RUN apt-get update && \
+    if [ -f /etc/altlinux-release ]; then \
+        apt-get install -y luarocks gdb gettext; \
+    else apt-get install -y luarocks gdb gettext-base; fi
 
 # Do this last to make developing these files easier/faster due to caching.
 COPY bad_build_check \
+    casr \
     coverage \
     coverage_helper \
     download_corpus \

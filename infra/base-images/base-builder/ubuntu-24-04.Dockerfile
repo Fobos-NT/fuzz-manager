@@ -14,7 +14,7 @@
 #
 ################################################################################
 
-FROM gcr.io/oss-fuzz-base/base-clang:ubuntu-24-04
+FROM ghcr.io/fobos-nt/fuzz-manager/base-clang:ubuntu-24-04
 
 COPY install_deps_ubuntu-24-04.sh install_swift_ubuntu-24-04.sh /
 RUN /install_deps_ubuntu-24-04.sh
@@ -146,6 +146,10 @@ RUN cd $SRC && \
 COPY precompile_honggfuzz_ubuntu_24_04 /usr/local/bin/
 RUN precompile_honggfuzz_ubuntu_24_04
 
+COPY sydr_libfuzzer_wrapper.c $SRC
+COPY precompile_sydr /usr/local/bin/
+RUN precompile_sydr
+
 RUN cd $SRC && \
     git clone https://github.com/google/fuzztest && \
     cd fuzztest && \
@@ -171,6 +175,7 @@ COPY bazel_build_fuzz_tests \
     compile_native_go_fuzzer \
     compile_native_go_fuzzer_v2 \
     compile_native_go_fuzzer_proto \
+    compile_sydr-fuzz \
     go_utils.sh \
     compile_python_fuzzer \
     debug_afl \
