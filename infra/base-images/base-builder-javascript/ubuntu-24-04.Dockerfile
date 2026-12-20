@@ -16,4 +16,5 @@
 
 FROM ghcr.io/fobos-nt/fuzz-manager/base-builder:ubuntu-24-04
 
+COPY jazzer-js.patch jazzer_libfuzzer.patch /opt/jazzer-patches/
 RUN install_javascript.sh

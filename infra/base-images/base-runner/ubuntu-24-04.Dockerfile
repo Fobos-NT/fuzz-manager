@@ -18,7 +18,10 @@
 # Keeping the rust toolchain in the image wastes 1 GB.
 FROM ghcr.io/fobos-nt/fuzz-manager/base-image:ubuntu-24-04 as temp-runner-binary-builder
 
-RUN apt-get update && apt-get install -y cargo libyaml-dev
+RUN apt-get update && apt-get install -y libyaml-dev build-essential curl lcov
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path
+
+ENV PATH="/root/.cargo/bin:${PATH}"
 RUN cargo install rustfilt --version '=0.2.1'
 RUN cargo install -F dojo casr
 
@@ -119,7 +122,7 @@ COPY --from=base-ruby /usr/local/bin/gem /usr/local/bin/gem
 COPY --from=base-ruby /usr/local/lib/ruby /usr/local/lib/ruby
 COPY --from=base-ruby /usr/local/include/ruby-3.3.0 /usr/local/include/ruby-3.3.0
 
-RUN apt-get update && apt-get install -y luarocks
+RUN apt-get update && apt-get install -y luarocks gdb gettext-base
 
 # Do this last to make developing these files easier/faster due to caching.
 COPY bad_build_check \

@@ -1565,7 +1565,7 @@ def coverage(args):  # pylint: disable=too-many-branches
   if args.run_img:
     run_image = args.run_img
   else:
-    run_image = BASE_RUNNER_IMAGE
+    run_image = _get_base_runner_image(args)
 
   run_args.extend([
       '-v',
@@ -1680,7 +1680,7 @@ def _casr_target(args, project, engine, sanitizer, use_sydr, fuzz_target):
   if args.run_img:
     run_image = args.run_img
   else:
-    run_image = BASE_RUNNER_IMAGE
+    run_image = _get_base_runner_image(args)
 
   run_args.extend([
       '--cap-add=SYS_PTRACE',
