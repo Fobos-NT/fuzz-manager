@@ -8,6 +8,8 @@ from typing import List, Optional
 from dataclasses import dataclass
 import re
 
+from dotenv import load_dotenv
+from pathlib import Path
 
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 FT_STATS_RE = re.compile(r"#\d+\s+(?P<label>\w+)\b[^\r\n]*?\bft:\s*(?P<ft>\d+)")
@@ -24,7 +26,7 @@ RUNNER_COUNT = 5
 
 
 @dataclass
-class ProjectInfo:
+class TargetInfo:
     id: int
     name: str
     fuzz_target: Optional[str]
@@ -70,8 +72,8 @@ class FuzzingPipelineScheduler:
         }
 
 
-    def get_fuzzing_projects(self) -> List[ProjectInfo]:
-        result: List[ProjectInfo] = []
+    def get_fuzzing_projects(self) -> List[TargetInfo]:
+        result: List[TargetInfo] = []
         excluded_projects = {"fuzz-manager"}
 
         self.running_pipelines = []
@@ -224,7 +226,7 @@ class FuzzingPipelineScheduler:
                                 f"цель {target_name!r}, пайплайн {success_pipeline.id}: {error}"
                                 )
 
-                    result.append(ProjectInfo(
+                    result.append(TargetInfo(
                         id=project.id,
                         name=project.name,
                         fuzz_target=target_name,
@@ -250,7 +252,7 @@ class FuzzingPipelineScheduler:
         return result
 
 
-    def project_ready(self, project: ProjectInfo) -> bool:
+    def project_ready(self, project: TargetInfo) -> bool:
         """Проверка, готов ли проект к запуску пайплайна"""
         return project.main_branch_exists and project.has_gitlab_ci_file
 
@@ -265,7 +267,7 @@ class FuzzingPipelineScheduler:
         return [(v - min_v) / (max_v - min_v) for v in values]
 
         
-    def prioritize_projects(self, projects: List[ProjectInfo]) -> List[ProjectInfo]: 
+    def prioritize_projects(self, projects: List[TargetInfo]) -> List[TargetInfo]: 
         now = datetime.now(timezone.utc)
         filtered_projects = []
         last_changes = []
@@ -317,9 +319,9 @@ class FuzzingPipelineScheduler:
         scored_projects = []
         for i, p in enumerate(filtered_projects):
             score = (
-                norm_last_success_pipe[i] * self.weights['last_success_pipeline'] + 
-                norm_total_time[i] * self.weights['total_time'] + 
-                norm_last_change[i] * self.weights['last_change'] + 
+                norm_last_success_pipe[i] * self.weights['last_success_pipeline'] +
+                (1.0 - norm_total_time[i]) * self.weights['total_time'] +
+                (1.0 - norm_last_change[i]) * self.weights['last_change'] +
                 (1.0 - norm_mitigated_defect[i]) * self.defects_bonus
             )
 
@@ -587,8 +589,6 @@ class FuzzingPipelineScheduler:
             test_ids = dd_data["test_ids"][engagement_id]
             latest_mitigated = None
 
-            is_issue_checked = False
-
             for finding in dd_data["findings"]:
                 finding_test = finding.get("test")
 
@@ -601,17 +601,14 @@ class FuzzingPipelineScheduler:
                 if int(finding_test) not in test_ids:
                     continue
 
-                if not is_issue_checked:
-                    is_issue_checked = True
+                if finding.get("active") is True or finding.get("risk_accepted") is True:
                     try:
-                        self.create_dd_crash_issue(project, dd_target_name, finding.get("id"))
+                            self.create_dd_crash_issue(project, dd_target_name, finding.get("id"))
                     except (gitlab.exceptions.GitlabError, ValueError) as error:
                         print(
                             f"Не удалось создать issue: проект {project.name}, "
                             f"цель {dd_target_name}: {error}"
                         )
-
-                if finding.get("active") is True or finding.get("risk_accepted") is True:
                     return None
 
                 if finding.get("is_mitigated") is not True:
@@ -769,22 +766,34 @@ class FuzzingPipelineScheduler:
         return products_by_name
 
 
-    def total_fuzzing_time(self, target_pipelines) -> int:
+    def total_fuzzing_time(self, target_pipelines):
         total_seconds = 0
 
-        for i, pipeline in enumerate(target_pipelines):
+        for pipeline in target_pipelines:
             if pipeline.status != "success":
                 continue
 
-            if self.is_variable_set("FUZZ_TIME", target_pipelines, i):
-                total_seconds += 10 * 60 * 60
+            variables = {
+                variable.key: variable.value
+                for variable in pipeline.variables.list(iterator=True)
+            }
+
+            fuzz_time = str(variables.get("FUZZ_TIME", "100")).strip().lower()
+            if fuzz_time.endswith("h"):
+                seconds = int(fuzz_time[:-1]) * 3600
+            elif fuzz_time.endswith("m"):
+                seconds = int(fuzz_time[:-1]) * 60
+            elif fuzz_time.endswith("s"):
+                seconds = int(fuzz_time[:-1])
             else:
-                total_seconds += 100
+                seconds = int(fuzz_time)
+            total_seconds += seconds
 
         return total_seconds
 
 
-    def run_pipelines(self, prioritized_projects: List[ProjectInfo], available_runners_count: int) -> None:
+
+    def run_pipelines(self, prioritized_projects: List[TargetInfo], available_runners_count: int) -> None:
         if available_runners_count <= 0:
             print("Нет доступных раннеров для запуска пайплайнов.")
             return
@@ -889,10 +898,14 @@ class FuzzingPipelineScheduler:
             print(f"{i}) {project.path_with_namespace} — цель: {target_label}, score: {project.priority_score:.4f}")
         print()
 
-        self.run_pipelines(prioritized_projects, self.get_available_runners())
+        #self.run_pipelines(prioritized_projects, self.get_available_runners())
 
 
 if __name__ == "__main__":
+    load_dotenv(Path(__file__).resolve().parent / ".env")
+    GITLAB_URL = os.getenv("GITLAB_URL")
+
+
     GITLAB_URL = os.getenv("GITLAB_URL")
     PRIVATE_TOKEN = os.getenv("PRIVATE_TOKEN")
     GROUP_ID = int(os.getenv("GROUP_ID")) # ID фаззинг группы

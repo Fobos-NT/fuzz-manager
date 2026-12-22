@@ -576,7 +576,7 @@ elif [[ "$FUZZING_ENGINE" = sydr-fuzz ]]; then
   fi
 
   if [ "${CMIN}" = "True" ]; then
-    CMD_LINE="$CMD_LINE && /sydr/sydr-fuzz -l minimal -c $SYDR_CONFIG_TMP cmin && rm -rf ${FUZZER_OUT}/corpus-old"
+    CMD_LINE="$CMD_LINE && /sydr/sydr-fuzz -l minimal -c $SYDR_CONFIG_TMP cmin -r"
   fi
 
 else
