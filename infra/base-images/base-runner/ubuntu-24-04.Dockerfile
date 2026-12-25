@@ -128,6 +128,7 @@ RUN apt-get update && apt-get install -y luarocks gdb gettext-base
 COPY bad_build_check \
     casr \
     coverage \
+    sydr_config \
     coverage_helper \
     download_corpus \
     jacoco_report_converter.py \

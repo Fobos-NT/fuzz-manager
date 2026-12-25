@@ -35,4 +35,7 @@ ENV WORK=/work
 ENV PATH="$PATH:/out"
 ENV HWASAN_OPTIONS=random_tags=0
 
+RUN sed -i '1i umask 000' /root/.bashrc
+ENV BASH_ENV=/root/.bashrc
+
 RUN mkdir -p $OUT $SRC $WORK && chmod a+rwx $OUT $SRC $WORK

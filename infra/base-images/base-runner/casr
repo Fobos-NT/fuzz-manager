@@ -38,39 +38,44 @@ upload_to_dojo() {
   casr-dojo -i $CASR_OUT_DIR/$FUZZ_TARGET -u $DD_URL -t $DD_TOKEN dojo.toml
 }
 
+# Keep only the crashes in CRASHES_DIR that have a matching casrep report
+sync_crashes() {
+  if [[ "$SYNC_CRASHES" == "False" ]]; then
+    return 0
+  fi
+
+  local report_dir="$1"
+
+  # Report names without the extension are the names of confirmed crashes
+  local confirmed
+  confirmed=$(find "$report_dir" -name '*.casrep' -printf '%f\n' | sed -E 's/(\.gdb)?\.casrep$//')
+
+  for crash in "$CRASHES_DIR"/*; do
+    # Remove the crash if it is not in the confirmed list
+    grep -qxF -- "${crash##*/}" <<< "$confirmed" || rm -f -- "$crash"
+  done
+}
+
 run_casr_sydr() {
   export ASAN_OPTIONS="$ASAN_OPTIONS:abort_on_error=1:symbolize=0:detect_odr_violation=0:"
   export MSAN_OPTIONS="$MSAN_OPTIONS:exit_code=86:symbolize=0"
   export UBSAN_OPTIONS="$UBSAN_OPTIONS:symbolize=0"
 
-  local config_name="${FUZZ_TARGET}-sydr.toml"
-  local config_file="$OUT/$config_name"
-
-  for dir in "$OUT"/*_build/ ; do
-    if [[ -d "$dir" && -f "${dir}${config_name}" ]]; then
-      config_file="${dir}${config_name}"
-      break
-    fi
-  done
-
-  if [[ -n "$SANITIZER" && "$SANITIZER" != "default" && -f "$OUT/$SANITIZER/$config_name" ]]; then
-    config_file="$OUT/$SANITIZER/$config_name"
-  fi
-
-  if [[ ! -f "$config_file" ]]; then
-    echo "No sydr-fuzz config found for $FUZZ_TARGET, skipping."
-    return 0
-  fi
-
-  local config_tmp="${config_file%.*}-tmp.toml"
+  # Variables expected by sydr_config.sh
+  export FUZZER="${FUZZ_TARGET}"
   export FUZZER_OUT="${FUZZER_OUT:-$OUT/${FUZZ_TARGET}_out}"
   export CORPUS_DIR="${CORPUS_DIR:-/tmp/${FUZZ_TARGET}_corpus}"
-  export FUZZER="${FUZZ_TARGET}"
-  mkdir -p $CORPUS_DIR
+  mkdir -p "$CORPUS_DIR"
   # afl++ input dir must not be empty
-  echo 1 > $CORPUS_DIR/seed1
+  echo 1 > "$CORPUS_DIR/seed1"
 
-  cat "$config_file" | envsubst '$FUZZER $FUZZER_OUT $CORPUS_DIR' > $config_tmp
+  source /usr/local/bin/sydr_config
+
+  local config_tmp
+  if ! config_tmp="$(sydr_prepare_config)"; then
+    echo "Failed to find or generate sydr-fuzz config for $FUZZ_TARGET, skipping."
+    return 0
+  fi
 
   local cmd="/sydr/sydr-fuzz -c $config_tmp casr"
   if [[ -n "${DD_URL:-}" && -n "${DD_TOKEN:-}" && -n "${DD_PRODUCT:-}" ]]; then
@@ -78,7 +83,8 @@ run_casr_sydr() {
   fi
 
   echo $cmd
-  bash -c "$cmd"
+  rm -rf -- "$FUZZER_OUT/casr"   # drop reports left over from previous runs
+  bash -c "$cmd" && sync_crashes "$FUZZER_OUT/casr"
 }
 
 run_casr_libfuzzer() {
@@ -101,7 +107,7 @@ run_casr_libfuzzer() {
 
   local out_dir="$CASR_OUT_DIR/$FUZZ_TARGET"
   local log_file="$CASR_OUT_DIR/${FUZZ_TARGET}.log"
-  mkdir -p $CASR_OUT_DIR
+  mkdir -p $out_dir
 
   local casr_cmd="casr-libfuzzer"
   case "${FUZZING_ENGINE:-libfuzzer}" in
@@ -111,8 +117,8 @@ run_casr_libfuzzer() {
   esac
 
   echo "Analyzing crashes for $FUZZ_TARGET with $casr_cmd..."
-  $casr_cmd -t $CASR_TIMEOUT --force-remove -i "$CRASHES_DIR" -o "$out_dir" -- $binary \
-      > "$log_file" 2>&1 || true
+  $casr_cmd -t $CASR_TIMEOUT --force-remove -i "$CRASHES_DIR" -o "$out_dir" -- $binary > "$log_file" 2>&1
+  sync_crashes "$out_dir"
 
   upload_to_dojo "$FUZZ_TARGET"
 }
@@ -155,6 +161,8 @@ if [[ $FUZZING_LANGUAGE == "python" || $FUZZING_LANGUAGE == "jvm" || $FUZZING_LA
       exit 1
     fi
   fi
+
+  rm -rf -- "$CASR_OUT_DIR/${FUZZ_TARGET}"
 
   # Output directories
   mkdir -p "$CASR_OUT_DIR/${FUZZ_TARGET}"
@@ -207,6 +215,8 @@ if [[ $FUZZING_LANGUAGE == "python" || $FUZZING_LANGUAGE == "jvm" || $FUZZING_LA
 
   # Remove temporary reports. Testcases are stored separately and preserved.
   rm -rf -- "$casr_out_raw"
+
+  sync_crashes "$casr_out"
 
   # Upload reports to DefectDojo.
   upload_to_dojo "$FUZZ_TARGET"

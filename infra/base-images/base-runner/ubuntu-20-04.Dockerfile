@@ -142,6 +142,7 @@ COPY bad_build_check \
     casr \
     coverage \
     coverage_helper \
+    sydr_config \
     download_corpus \
     jacoco_report_converter.py \
     nyc_report_converter.py \

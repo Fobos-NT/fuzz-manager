@@ -23,6 +23,7 @@ projects/fuzzers, running them etc."""
 from __future__ import print_function
 from multiprocessing.dummy import Pool as ThreadPool
 import argparse
+import glob
 import json
 import logging
 import os
@@ -36,16 +37,27 @@ import constants
 import templates
 # import pipeline_scheduler
 
-# Nexus repository name to work with
 REPOSITORY_NAME = "fuzzing_test"
-# Tree structure to use inside of repository to save and download artifacts
-REPOSITORY_PROJECT_PATH = "/fuzzing/{project}/"
-
-# Template url for downloading artifacts for a project
-REPOSITORY_DOWNLOAD_URL_TEMPLATE = f"/repository/{REPOSITORY_NAME}/{REPOSITORY_PROJECT_PATH}/" + "{archive_filename}"
-
-# Template url for uploading artifacts for a project
+REPOSITORY_ARTIFACTS_ROOT = "fuzz-artifacts"
+FUZZ_BUILDS_DIR = "fuzz-builds"
+FUZZ_OUT_DIR = "fuzz-out"
+FUZZ_REPORTS_DIR = "fuzz-reports"
+REPOSITORY_DOWNLOAD_URL_TEMPLATE = (
+    f"/repository/{REPOSITORY_NAME}/{REPOSITORY_ARTIFACTS_ROOT}/"
+    "{project}/{archive_filename}"
+)
 REPOSITORY_UPLOAD_URL = f"/service/rest/v1/components?repository={REPOSITORY_NAME}"
+
+
+def _artifact_dir(project_name, kind, artifacts_tag=None, target=None):
+  parts = [REPOSITORY_ARTIFACTS_ROOT, project_name]
+  if artifacts_tag:
+    parts.append(artifacts_tag)
+  parts.append(kind)
+  if target:
+    parts.append(target)
+  return "/" + "/".join(parts) + "/"
+
 
 def _download_archive(project_name: str, archive_filename: str, output_file: str) -> bool:
     """
@@ -77,9 +89,9 @@ def _download_archive(project_name: str, archive_filename: str, output_file: str
         return False
 
 
-def _upload_archive(project_name: str, archive_path: str, archive_filename: str) -> bool:
+def _upload_archive(remote_dir: str, archive_path: str, archive_filename: str) -> bool:
     """
-    upload archive_filename located at archive_path to Nexus repository for project_name
+    upload archive_filename located at archive_path to Nexus repository
     """
 
     # get NEXUS_USER and NEXUS_TOKEN environment variables
@@ -91,8 +103,8 @@ def _upload_archive(project_name: str, archive_path: str, archive_filename: str)
     upload_url = repo_base_url.rstrip("/") + REPOSITORY_UPLOAD_URL
 
     cmd = [
-        "curl", *auth,
-        "-F", f"raw.directory={REPOSITORY_PROJECT_PATH.format(project=project_name)}",
+        "curl", "-f", *auth,
+        "-F", f"raw.directory={remote_dir}",
         "-F", f"raw.asset1=@{archive_path}",
         "-F", f"raw.asset1.filename={archive_filename}",
         "-X", "POST", upload_url,
@@ -606,6 +618,8 @@ def get_parser():  # pylint: disable=too-many-statements,too-many-locals
   casr_parser.add_argument('--engine', default=None, choices=constants.ENGINES)
   _add_sanitizer_args(casr_parser)
 
+  casr_parser.add_argument('--sync-crashes', action='store_true', help="Keep only the crashes that have a matching casrep report")
+
   casr_parser.add_argument('--dojo-url', help='push founded crashes to DefectDojo url. Must set env DD_TOKEN')
   casr_parser.add_argument('--dojo-product', help='product on DefectDojo to push artifacts. Default is project name')
   casr_parser.add_argument('--dojo-engagement', help='engagement on DefectDojo to push artifacts. Default is target name')
@@ -653,6 +667,7 @@ def get_parser():  # pylint: disable=too-many-statements,too-many-locals
       'download_artifacts', help='Download all corpora for a project.')
   download_artifacts_parser.add_argument('--fuzz-target',
                                        help='specify name of a fuzz target')
+  download_artifacts_parser.add_argument('--artifacts_tag', help="add tag to artifacts archive. Usefull to save results for long fuzzing compaign")
   download_artifacts_parser.add_argument(
       'project', help='name of the project or path (external)')
 
@@ -1153,11 +1168,7 @@ def build_fuzzers_impl(  # pylint: disable=too-many-arguments,too-many-locals,to
     return False
 
   if push_build:
-    artifacts_name = f'{engine}_{sanitizer}_build'
-    if artifacts_tag:
-      artifacts_name = f"{artifacts_name}_{artifacts_tag}"
-
-    return push_artifacts(project, project_out, artifacts_name)
+    return push_artifacts(project_out, _artifact_dir(project.name, FUZZ_BUILDS_DIR, artifacts_tag), f'{engine}_{sanitizer}_build')
 
   return True
 
@@ -1289,17 +1300,15 @@ def _get_artifact_repository_config():
   
   return nexus_user, nexus_token, nexus_url
 
-def _get_artifacts_archive(project, artifacts_name, target_dir=None, artifacts_tag=None):
+def _get_artifacts_archive(project, remote_dir, artifacts_name, target_dir=None):
     """Downloads artifacts from Nexus repository"""
-
-    if artifacts_tag:
-      artifacts_name = f"{artifacts_name}_{artifacts_tag}"
 
     target_out_dir = project.out
     target_archive_name = artifacts_name + ".tar.gz"
     target_archive_path = os.path.join(target_out_dir, target_archive_name)
+    archive_filename = remote_dir.replace(f"/{REPOSITORY_ARTIFACTS_ROOT}/{project.name}/", "", 1) + target_archive_name
 
-    if not _download_archive(project_name=project.name, archive_filename=target_archive_name, output_file=target_archive_path):
+    if not _download_archive(project_name=project.name, archive_filename=archive_filename, output_file=target_archive_path):
         return False
 
     if target_dir is None:
@@ -1348,7 +1357,7 @@ def download_artifacts(args, artifacts_name="corpus"):
   def _download_for_single_target(fuzz_target):
     try:
       artifacts_tag = getattr(args, "artifacts_tag", None)
-      _get_artifacts_archive(args.project, f"{fuzz_target}_{artifacts_name}", f"{artifacts_name}/{fuzz_target}", artifacts_tag=artifacts_tag)
+      _get_artifacts_archive(args.project, _artifact_dir(args.project.name, FUZZ_REPORTS_DIR, artifacts_tag, fuzz_target), f"{fuzz_target}_{artifacts_name}", f"{artifacts_name}/{fuzz_target}")
       return True
     except Exception as error:  # pylint:disable=broad-except
       logger.error('Corpus download for %s failed: %s.', fuzz_target, str(error))
@@ -1360,20 +1369,18 @@ def download_artifacts(args, artifacts_name="corpus"):
 
 def pull_build_artifacts(project, artifacts_dir, artifacts_tag=None):
   try:
-    _get_artifacts_archive(project, artifacts_dir, artifacts_tag=artifacts_tag)
+    _get_artifacts_archive(project, _artifact_dir(project.name, FUZZ_BUILDS_DIR, artifacts_tag), artifacts_dir)
     return True
   except Exception as error:  # pylint:disable=broad-except
     logger.error('Build artifacts download for %s failed: %s.', artifacts_dir, str(error))
     return False
 
-def push_artifacts(project, artifacts_dir, artifacts_name=""):
+def push_artifacts(artifacts_dir, remote_dir, artifacts_name):
     if not os.path.exists(artifacts_dir):
         logger.warning("Artifacts directory doesn't exist, can not push artifacts")
         return False
 
-    artifacts_archive = os.path.basename(os.path.normpath(artifacts_dir)) + ".tar.gz"
-    if artifacts_name:
-        artifacts_archive = artifacts_name + ".tar.gz"
+    artifacts_archive = artifacts_name + ".tar.gz"
 
     logger.info(f"Creating archive with artifacts {artifacts_archive}")
     try:
@@ -1388,7 +1395,7 @@ def push_artifacts(project, artifacts_dir, artifacts_name=""):
     archive_path = os.path.join(os.getcwd(), artifacts_archive)
 
     logger.info("Uploading archive to repository")
-    if not _upload_archive(project.name, archive_path, artifacts_archive):
+    if not _upload_archive(remote_dir, archive_path, artifacts_archive):
         # Не забываем подчистить локальный архив даже при ошибке
         _remove_quiet(artifacts_archive)
         return False
@@ -1396,6 +1403,26 @@ def push_artifacts(project, artifacts_dir, artifacts_name=""):
     logger.info("Removing the local archive with artifacts")
     _remove_quiet(artifacts_archive)
 
+    return True
+
+def push_logs(artifacts_dir, remote_dir, artifacts_name):
+    if not os.path.isdir(artifacts_dir):
+        return False
+    logs = [os.path.relpath(path, artifacts_dir) for path in glob.glob(os.path.join(artifacts_dir, "**", "*.log"), recursive=True)]
+    if not logs:
+        return True
+    artifacts_archive = artifacts_name + ".tar.gz"
+    try:
+        with open(os.devnull, 'w') as stdout:
+            subprocess.check_call(['tar', 'cfz', artifacts_archive, '-C', artifacts_dir] + logs, stdout=stdout)
+    except OSError:
+        logger.error('Failed to create tar archive')
+        return False
+    archive_path = os.path.join(os.getcwd(), artifacts_archive)
+    if not _upload_archive(remote_dir, archive_path, artifacts_archive):
+        _remove_quiet(artifacts_archive)
+        return False
+    _remove_quiet(artifacts_archive)
     return True
 
 def _remove_quiet(path):
@@ -1415,7 +1442,7 @@ def merge_coverage_reports(project, artifacts_tag):
     os.makedirs(coverage_dir, exist_ok=True)
 
     # 1. Download previous merged report if exists
-    if _get_artifacts_archive(project, "coverage", "out/coverage", artifacts_tag=artifacts_tag):
+    if _get_artifacts_archive(project, _artifact_dir(project.name, FUZZ_REPORTS_DIR, artifacts_tag), f"{project.name}_coverage", "out/coverage"):
         logger.info("Previous coverage report downloaded successfully.")
     else:
         logger.info("No previous coverage report found. Creating new one.")
@@ -1588,11 +1615,7 @@ def coverage(args):  # pylint: disable=too-many-branches
   if args.push_artifacts:
     if merge_coverage_reports(project, args.artifacts_tag):
         cov_report_dir = os.path.join(args.project.out, "coverage")
-        artifacts_name = "coverage"
-        if args.artifacts_tag:
-          artifacts_name = f"{artifacts_name}_{args.artifacts_tag}"
-        
-        return push_artifacts(args.project, cov_report_dir, artifacts_name=artifacts_name)
+        return push_artifacts(cov_report_dir, _artifact_dir(project.name, FUZZ_REPORTS_DIR, args.artifacts_tag), f"{project.name}_coverage")
     else:
         logger.error("Failed to merge coverage report.")
         return False
@@ -1602,7 +1625,7 @@ def coverage(args):  # pylint: disable=too-many-branches
 def _casr_target(args, project, engine, sanitizer, use_sydr, fuzz_target):
   if use_sydr:
     if not args.no_crashes_download:
-      if not _get_artifacts_archive(project, f"{fuzz_target}_out", f"out/{fuzz_target}_out", artifacts_tag=args.artifacts_tag):
+      if not _get_artifacts_archive(project, _artifact_dir(project.name, FUZZ_OUT_DIR, args.artifacts_tag), f"{fuzz_target}_out", f"out/{fuzz_target}_out"):
         logger.warning('No fuzzing output downloaded for %s, skipping.',
                        fuzz_target)
         return True
@@ -1617,7 +1640,7 @@ def _casr_target(args, project, engine, sanitizer, use_sydr, fuzz_target):
   else:
     crash_dir = args.crash_dir
     if not crash_dir and not args.no_crashes_download:
-      if not _get_artifacts_archive(project, f"{fuzz_target}_crashes", f"crashes/{fuzz_target}", artifacts_tag=args.artifacts_tag):
+      if not _get_artifacts_archive(project, _artifact_dir(project.name, FUZZ_REPORTS_DIR, args.artifacts_tag, fuzz_target), f"{fuzz_target}_crashes", f"crashes/{fuzz_target}"):
         logger.error('No crashes downloaded for %s.', fuzz_target)
         return True
 
@@ -1638,7 +1661,8 @@ def _casr_target(args, project, engine, sanitizer, use_sydr, fuzz_target):
       'PROJECT=%s' % project.name,
       'FUZZER_OUT=' + fuzzer_out,
       'CASR_OUT_DIR=' + casr_out_dir,
-      'CRASHES_DIR=/tmp/crashes/'
+      'CRASHES_DIR=/tmp/crashes/',
+      'SYNC_CRASHES=' + str(args.sync_crashes)
   ]
 
   if args.dojo_url:
@@ -1700,20 +1724,25 @@ def _casr_target(args, project, engine, sanitizer, use_sydr, fuzz_target):
     return False
 
   if args.push_artifacts:
+    if args.sync_crashes:
+      export_dir = _artifact_dir(project.name, FUZZ_REPORTS_DIR, args.artifacts_tag, fuzz_target)
+      push_artifacts(crash_dir, export_dir, f"{fuzz_target}_crashes")
+
+      if use_sydr:
+        # update sydr-fuzz out directory
+        push_artifacts(project.fuzzing_out(fuzz_target), _artifact_dir(project.name, FUZZ_OUT_DIR, args.artifacts_tag), f"{fuzz_target}_out")
+
     if use_sydr and project.language not in ("jvm", "python", "javascript"):
       report_dir = os.path.join(project.fuzzing_out(fuzz_target), "casr")
     else:
       report_dir = os.path.join(project.casr_out, fuzz_target)
+
     if not os.path.exists(report_dir):
       logger.info('No casr report produced for %s, nothing to push.',
                   fuzz_target)
       return True
 
-    artifacts_name = f"{fuzz_target}_casr"
-    if args.artifacts_tag:
-      artifacts_name = f"{artifacts_name}_{args.artifacts_tag}"
-
-    return push_artifacts(project, report_dir, artifacts_name=artifacts_name)
+    return push_artifacts(report_dir, _artifact_dir(project.name, FUZZ_REPORTS_DIR, args.artifacts_tag, fuzz_target), f"{fuzz_target}_casr")
 
   return True
 
@@ -1797,6 +1826,8 @@ def _introspector_prepare_corpus(args):
   # Generate corpus, either by downloading or running fuzzers.
   if args.private_corpora or args.public_corpora:
     corpora_command = ['download_artifacts']
+    if args.artifacts_tag:
+      corpora_command += ['--artifacts_tag', args.artifacts_tag]
     corpora_command.append(args.project.path)
     if not download_artifacts(parse_args(parser, corpora_command)):
       logger.error('Failed to download corpora')
@@ -1852,12 +1883,12 @@ def introspector(args):
     return False
 
   # Collect coverage.
-  coverage_command = [
-      'coverage', args.project.path
-  ]
-
+  coverage_command = ['coverage', '--no-corpus-download']
   if args.push_artifacts:
-    coverage_command.insert(1, "--push_artifacts")
+    coverage_command.append('--push_artifacts')
+  if args.artifacts_tag:
+    coverage_command += ['--artifacts_tag', args.artifacts_tag]
+  coverage_command.append(args.project.path)
 
   if not coverage(parse_args(parser, coverage_command)):
     logger.error('Failed to extract coverage')
@@ -1893,10 +1924,7 @@ def introspector(args):
       'and navigate to localhost:8008/fuzz_report.html in your browser',
       introspector_dst)
   if (args.push_artifacts):
-    artifacts_name = "introspector"
-    if args.artifacts_tag:
-      artifacts_name = f"{artifacts_name}_{args.artifacts_tag}"
-    return push_artifacts(args.project, introspector_dst, artifacts_name=artifacts_name)
+    return push_artifacts(introspector_dst, _artifact_dir(args.project.name, FUZZ_REPORTS_DIR, args.artifacts_tag), f"{args.project.name}_introspector")
   return True
 
 
@@ -1932,7 +1960,7 @@ def run_fuzzer(args):
 
   if args.pull_artifacts:
     try:
-      _get_artifacts_archive(project, artifacts_dir_name, artifacts_dir_path, artifacts_tag=args.artifacts_tag)
+      _get_artifacts_archive(project, _artifact_dir(project.name, FUZZ_OUT_DIR, args.artifacts_tag), f"{args.fuzzer_name}_out", artifacts_dir_path)
     except Exception as error:  # pylint:disable=broad-except
       logger.error('Fuzzing artifacts download for %s failed: %s.', artifacts_dir_name, str(error))
       return False
@@ -2008,17 +2036,11 @@ def run_fuzzer(args):
     return False
 
   if args.push_artifacts:
-    artifacts_name = artifacts_dir_name
-    if args.artifacts_tag:
-      artifacts_name = f"{artifacts_name}_{args.artifacts_tag}"
-    
-    push_artifacts(project, artifacts_dir_path, artifacts_name)
-
-    if engine == "sydr-fuzz":
-      for artifact in ("corpus", "crashes"):
-        artifact_dir = _get_project_build_subdir(artifacts_dir_path, artifact)
-        artifact_name = "_".join(filter(None, (args.fuzzer_name, artifact, args.artifacts_tag)))
-        push_artifacts(project, artifact_dir, artifact_name)
+    push_artifacts(artifacts_dir_path, _artifact_dir(project.name, FUZZ_OUT_DIR, args.artifacts_tag), f"{args.fuzzer_name}_out")
+    export_dir = _artifact_dir(project.name, FUZZ_REPORTS_DIR, args.artifacts_tag, args.fuzzer_name)
+    push_artifacts(os.path.join(project.corpus, args.fuzzer_name), export_dir, f"{args.fuzzer_name}_corpus")
+    push_artifacts(os.path.join(project.crashes, args.fuzzer_name), export_dir, f"{args.fuzzer_name}_crashes")
+    push_logs(artifacts_dir_path, export_dir, f"{args.fuzzer_name}_logs")
 
   return True
 

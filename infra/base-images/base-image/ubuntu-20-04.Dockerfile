@@ -1,4 +1,4 @@
-# Copyright 2025 Google LLC
+# Copyright 2016 Google Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -35,4 +35,7 @@ ENV WORK=/work
 ENV PATH="$PATH:/out"
 ENV HWASAN_OPTIONS=random_tags=0
 
-RUN mkdir -p $OUT $SRC $WORK && chmod a+rwx $OUT $SRC $WORK
+RUN sed -i '1i umask 000' /root/.bashrc
+ENV BASH_ENV=/root/.bashrc
+
+RUN mkdir -p $OUT $SRC $WORK && chmod 777 $OUT $SRC $WORK
